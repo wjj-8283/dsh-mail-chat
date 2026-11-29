@@ -10,6 +10,7 @@
 import { SessionBridge } from './lib/bridge.js'
 import { loadMailcliConfig, MailClient } from './lib/mail.js'
 import { setLogFile, writeLog } from './lib/log.js'
+import { mountSettingsRoutes } from './lib/web.js'
 
 /** 是否启用邮件会话的工具白名单（mailTools.enabled，默认 true）。 */
 export function shouldGuardMailTools(config) {
@@ -126,6 +127,23 @@ export function apply(ctx, config) {
         return () => {}
       }
     })
+  })
+
+  // 设置页的 Host 侧 API（/mail-chat/*）；没有 webServer 的 profile 自动跳过
+  ctx.inject(['webServer'], webCtx => {
+    webCtx.effect(() =>
+      mountSettingsRoutes(webCtx, {
+        config,
+        mailClient: {
+          status: () => (mailClient ? mailClient.status() : {}),
+          testConnection: () => {
+            if (!mailClient) throw new Error('邮件客户端尚未就绪')
+            return mailClient.testConnection()
+          },
+        },
+        bridge: { status: () => bridge.status() },
+      }),
+    )
   })
 
   void (async () => {

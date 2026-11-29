@@ -1,9 +1,10 @@
-# dsh-mail-chat 架构设计（v0.9 · M2 已实现）
+# dsh-mail-chat 架构设计（v0.10 · 设置界面）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
-> v0.9 变更：**M2 实现**——发送退避重试 + 崩溃恢复补偿；邮件会话工具白名单 guard；IMAP IDLE 实时收信。
+> v0.10 变更：**设置界面**——Client 设置页（`settings.section`）+ Host 侧 `/mail-chat/*` API（读取状态、写配置、测试连接、看日志）。
+> v0.9 变更：M2 实现——发送退避重试 + 崩溃恢复补偿；邮件会话工具白名单 guard；IMAP IDLE 实时收信。
 > v0.8 变更：M1 验收通过（真实邮箱 + 真实附件，`mail_attachment` 工具链路跑通）；补 README 与开发/测试入口。
 > v0.7 变更：M1 实现——线程映射持久化、白名单收紧、错误邮件（摘要正文 + 日志附件）、`mail_attachment` 附件工具。
 > v0.6 变更：M0 冒烟跑通（真实 QQ 邮箱 → 建会话 → 回合结束回信，3 封全链路成功）；补了游标持久化防重启重复回信。
@@ -616,3 +617,28 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 | 白名单漏了 `read_image` | 默认允许清单按"文件/搜索"直觉列，漏了图片读取 | 已加 `read_image`；白名单配置在 `mailTools.allow`，按需追加 |
 
 > 说明：没有另建 `mail` agent preset（那属于 profile 环境变更），而是用运行期 `agent.ctx` 上的工具 guard 达到同样的能力收敛效果；权限档位仍由会话默认权限控制，工作区限制依赖 `workspace-write`。
+
+## 18. 设置界面（v0.10）
+
+### 18.1 结构
+
+```
+Client (client.js)                        Host (lib/web.js)
+settings.section 「邮件会话」  ──fetch──▶  GET  /mail-chat/state   配置(脱敏)+运行状态
+  · 白名单开关/列表                        GET  /mail-chat/log     日志尾部
+  · 工具白名单开关/列表                     POST /mail-chat/config  写 profile patch（configEditor.edit）
+  · 轮询/补处理/模型                        POST /mail-chat/test    真实连 IMAP 数收件箱
+  · 状态面板 / 日志
+```
+
+### 18.2 安全边界
+
+- 路由只接受来自**本机回环地址**且带 `x-dsh-mail-chat: 1` 头的请求；
+- 写入接口只接受白名单字段（`useAllowlist` / `allowlist` / `mailTools` / `pollSeconds` / `startupBacklog` / `model`），未知字段直接丢弃；
+- 读取接口不回传任何凭据（邮箱授权码只在 `~/.mailcli.json`，插件从不经网络暴露）；
+- 写配置走 `ctx.configEditor.edit()`，与手动改 `cordis.patch.yml` 等价，可回滚（profile patch 层）。
+
+### 18.3 验证
+
+- Host 侧：`node scripts/web-routes-mock-test.mjs`（状态读取、403、字段白名单、越界夹取、连接测试、404）。
+- Client 侧：安装重启后打开设置页；若页面不出现，先看插件日志的「设置页路由已挂载」和浏览器 DevTools 的 client 模块错误。
