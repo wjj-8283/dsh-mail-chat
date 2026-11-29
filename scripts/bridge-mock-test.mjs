@@ -99,6 +99,17 @@ await bridge.init()
 await bridge.onMail({ uid: 1, from: 'stranger@example.com', subject: 'spam', text: 'x', messageId: '<s1@x>' })
 assert.equal(created.length, 0, '非白名单不应建会话')
 
+// 1.5 白名单开关关闭时：非白名单发件人也应被接受
+{
+  const openState = join(workspaceRoot, '_state', 'open-allowlist.json')
+  const open = createHarness(openState, { config: { useAllowlist: false } })
+  await open.bridge.init()
+  assert.equal(open.bridge.isAllowed('stranger@example.com'), true, '开关关闭应接受任意发件人')
+  await open.bridge.onMail({ uid: 99, from: 'stranger@example.com', subject: '外部测试', text: 'hello', messageId: '<o1@x>' })
+  assert.equal(open.created.filter(item => item.sessionId).length, 1, '开关关闭时应为陌生发件人建会话')
+}
+assert.equal(harness.bridge.isAllowed('stranger@example.com'), false, '默认开启白名单时应拒绝陌生发件人')
+
 // 2. 白名单新邮件：建会话 + 注入（附件只给清单）
 await bridge.onMail({
   uid: 2,

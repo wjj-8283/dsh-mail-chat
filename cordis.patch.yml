@@ -36,7 +36,9 @@
         # 所有邮件会话共用这一个目录，首次运行会自动注册为侧栏项目
         workspaceRoot: '~/dsh-mail-workspace'
         workspaceTitle: '邮件会话'
-        # 白名单：只接受这些地址发来的邮件（按实际收信人地址配置）
+        # 发件人白名单开关：false = 接受所有发件人（仅建议专用邮箱测试用）
+        useAllowlist: true
+        # 白名单：开关开启时只接受这些地址发来的邮件
         allowlist: ['you@example.com']
         model:
           provider: 'opencode-go'

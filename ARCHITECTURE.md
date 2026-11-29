@@ -507,6 +507,8 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
             # 直接复用 mailcli 的配置（~/.mailcli.json，0600，已含 host/端口/账号/授权码）
             auth: { source: 'mailcli', configPath: '~/.mailcli.json' }
             pollSeconds: 15
+        # 白名单开关；false = 接受所有发件人（仅测试/专用邮箱场景）
+        useAllowlist: true
         allowlist: ['<你的个人邮箱地址>']
         trigger: { subjectPrefixes: [] }
         workspace: { root: '~/dsh-mail-workspace', projectTitle: '邮件会话' }
@@ -599,7 +601,8 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 | 崩溃恢复补偿 | ✅ 已实现（mock 验证） | pending 落盘（含投递时的 session seq）；重启后扫描该 seq 之后的 `turn/end`，从日志重建回答并补发；回合开始前崩溃则只重投一次正文 |
 | 工具白名单 | ✅ 已实现（mock 验证挂载点） | 邮件会话在 `agent.ctx` 上挂 `tools.guard` 白名单（默认 bash/read/write/edit/glob/grep/web_*/present/todo_write/skill/mail_attachment），其余工具执行前拒绝；可配置 |
 | IMAP IDLE | ✅ 已实现（待真实环境验证） | imapflow 空闲自动 IDLE，`exists` 事件即触发拉取；轮询保留为兜底 |
-| 真实环境复测 | ⏳ 待重启验证 | IDLE 响应速度、白名单拦截效果、崩溃恢复（需人为杀进程） |
+| 白名单开关 | ✅ 已实现 | `useAllowlist: true/false`；关闭后接受所有发件人，启动日志会明确提示 |
+| 真实环境复测 | ✅ 白名单拦截与崩溃恢复均通过 | IDLE 受 QQ 服务器限制，已用 5s 轮询兜底 |
 
 ### 17.1 真机复测发现并修复的问题（2026-11-30）
 

@@ -50,7 +50,8 @@ mailcli test --all
 | --- | --- |
 | `mailcliConfig` | 邮箱配置文件，默认 `~/.mailcli.json` |
 | `pollSeconds` | 轮询间隔，默认 15 |
-| `allowlist` | 允许触发的发件人地址（`['*']` 仅用于测试） |
+| `useAllowlist` | 是否启用发件人白名单，默认 `true`；设为 `false` 则接受所有发件人（仅建议专用邮箱测试用） |
+| `allowlist` | 白名单开启时允许的地址；`['*']` 表示全部放行 |
 | `workspaceRoot` / `workspaceTitle` | 邮件会话的工作目录与侧栏项目名 |
 | `model` | 固定模型（不可用时回退默认） |
 | `stateFile` / `threadStateFile` | 游标与线程映射的持久化位置 |
