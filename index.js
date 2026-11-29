@@ -11,6 +11,12 @@ import { SessionBridge } from './lib/bridge.js'
 import { loadMailcliConfig, MailClient } from './lib/mail.js'
 import { setLogFile, writeLog } from './lib/log.js'
 
+/** 邮件会话默认允许的工具：只保留文件/搜索/只读类能力 + 我们自己的附件工具。 */
+const DEFAULT_MAIL_TOOLS = [
+  'bash', 'read', 'write', 'edit', 'glob', 'grep',
+  'web_search', 'web_fetch', 'present', 'todo_write', 'skill', 'mail_attachment',
+]
+
 /** 依赖的 DSH 服务；任一缺失时插件保持未激活。 */
 export const inject = ['sessionController', 'sessions', 'workspaceRegistry', 'sessionTitle']
 
@@ -47,6 +53,36 @@ export function apply(ctx, config) {
     config,
     // 延迟绑定：MailClient 在异步初始化后才有
     mail: createMailAdapter(() => mailClient),
+    onAgentReady: agent => guardAgent(agent),
+  })
+
+  // 邮件会话的工具白名单：模型可以看见/调用全局工具，但 guard 在真正执行前拦截
+  const allowedTools = new Set((config.mailTools?.allow ?? DEFAULT_MAIL_TOOLS).map(String))
+  const guardedSessions = new Set()
+  const guardDisposers = []
+
+  const guardAgent = agent => {
+    const sessionId = String(agent?.session?.id ?? '')
+    if (!sessionId || !bridge.isMailSession(sessionId) || guardedSessions.has(sessionId)) return
+    try {
+      const tools = agent.ctx?.tools
+      if (!tools || typeof tools.guard !== 'function') return
+      const dispose = tools.guard(exec => {
+        const name = String(exec?.name ?? '')
+        if (allowedTools.has(name)) return undefined
+        return { reason: `邮件会话只允许这些工具：${[...allowedTools].join(', ')}；已拒绝 ${name}` }
+      })
+      guardDisposers.push(dispose)
+      guardedSessions.add(sessionId)
+      writeLog('info', `已为邮件会话 ${sessionId} 启用工具白名单（${allowedTools.size} 个）`)
+    } catch (error) {
+      writeLog('warn', `工具白名单启用失败（${sessionId}）：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  // 恢复/续聊的会话走 agent/created；新建会话在 bridge 里回调
+  ctx.on('agent/created', ({ agent }) => {
+    guardAgent(agent)
   })
 
   ctx.on('session/event', (session, event) => {
@@ -56,6 +92,13 @@ export function apply(ctx, config) {
   ctx.effect(() => () => {
     bridge.stop()
     void mailClient?.stop()
+    for (const dispose of guardDisposers.splice(0)) {
+      try {
+        dispose()
+      } catch {
+        /* 忽略 */
+      }
+    }
   })
 
   // 只对邮件会话暴露 mail_attachment 工具
@@ -83,10 +126,12 @@ export function apply(ctx, config) {
         ctx,
         pollSeconds: Number(config.pollSeconds ?? 25),
         startupBacklog: Number(config.startupBacklog ?? 0),
+        useIdle: config.useIdle !== false,
         stateFile: config.stateFile ?? '~/dsh-mail-workspace/_state/mail-state.json',
         onMail: mail => bridge.onMail(mail),
       })
       await mailClient.start()
+      bridge.startMaintenance()
       ctx.logger?.info?.(`dsh-mail-chat: 已启动（${mailConfig.user}，轮询 ${config.pollSeconds ?? 25}s）`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

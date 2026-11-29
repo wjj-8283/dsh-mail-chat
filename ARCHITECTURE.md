@@ -1,9 +1,10 @@
-# dsh-mail-chat 架构设计（v0.8 · M1 已验收）
+# dsh-mail-chat 架构设计（v0.9 · M2 已实现）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
-> v0.8 变更：**M1 验收通过**（真实邮箱 + 真实附件，`mail_attachment` 工具链路跑通）；补 README 与开发/测试入口。
+> v0.9 变更：**M2 实现**——发送退避重试 + 崩溃恢复补偿；邮件会话工具白名单 guard；IMAP IDLE 实时收信。
+> v0.8 变更：M1 验收通过（真实邮箱 + 真实附件，`mail_attachment` 工具链路跑通）；补 README 与开发/测试入口。
 > v0.7 变更：M1 实现——线程映射持久化、白名单收紧、错误邮件（摘要正文 + 日志附件）、`mail_attachment` 附件工具。
 > v0.6 变更：M0 冒烟跑通（真实 QQ 邮箱 → 建会话 → 回合结束回信，3 封全链路成功）；补了游标持久化防重启重复回信。
 > v0.5 变更：收件邮箱改用**专用 QQ 邮箱（授权码 IMAP/SMTP）**，第一个 Provider 换成 `imap-smtp`；Outlook/Graph 降级为"将来的可选 Provider"。
@@ -589,3 +590,15 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 | 错误邮件 | ✅ 已实现（mock 验证） | `reason=error/max-tokens` → 正文摘要 + `error-<sid8>-t<turn>.log` 附件（含完整错误与最近工具调用，单条截断 4KB） |
 | `mail_attachment` 工具 | ✅ 已实现（mock 验证） | 仅邮件会话可见；`list` 返回清单，`download` 按 UID 从 IMAP 拉取并写入 `_attachments/<sid8>/`，10MB 上限、拒收可执行类型 |
 | 真实附件链路 | ✅ 已验收 | 曾因 index.js 漏把 `downloadAttachment` 接进桥的 mail 适配器，导致工具报「当前邮件 Provider 不支持下载附件」；已修并加回归测试 |
+
+## 17. M2 实现状态（2026-11-30）
+
+| 能力 | 状态 | 实现要点 |
+| --- | --- | --- |
+| 发送重试退避 | ✅ 已实现 | `sendWithRetry` 默认 2s/8s/30s 三次；仍失败则保留 pending，由 60s 巡检补发（指数退避上限 120s） |
+| 崩溃恢复补偿 | ✅ 已实现（mock 验证） | pending 落盘（含投递时的 session seq）；重启后扫描该 seq 之后的 `turn/end`，从日志重建回答并补发；回合开始前崩溃则只重投一次正文 |
+| 工具白名单 | ✅ 已实现（mock 验证挂载点） | 邮件会话在 `agent.ctx` 上挂 `tools.guard` 白名单（默认 bash/read/write/edit/glob/grep/web_*/present/todo_write/skill/mail_attachment），其余工具执行前拒绝；可配置 |
+| IMAP IDLE | ✅ 已实现（待真实环境验证） | imapflow 空闲自动 IDLE，`exists` 事件即触发拉取；轮询保留为兜底 |
+| 真实环境复测 | ⏳ 待重启验证 | IDLE 响应速度、白名单拦截效果、崩溃恢复（需人为杀进程） |
+
+> 说明：没有另建 `mail` agent preset（那属于 profile 环境变更），而是用运行期 `agent.ctx` 上的工具 guard 达到同样的能力收敛效果；权限档位仍由会话默认权限控制，工作区限制依赖 `workspace-write`。

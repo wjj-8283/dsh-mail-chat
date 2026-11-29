@@ -20,12 +20,20 @@ const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-mail-chat-test-'))
 const threadStateFile = join(workspaceRoot, '_state', 'threads.json')
 setLogFile(join(workspaceRoot, '_logs', 'plugin.log'))
 
-function createHarness(stateFile) {
+function createHarness(stateFile, options = {}) {
   const created = []
+  const ready = []
+  const sessionEvents = options.sessionEvents ?? []
+  const sessionState = { events: sessionEvents, status: options.sessionStatus ?? 'idle', seq: options.sessionSeq ?? 0 }
   const followups = []
   const selections = []
   const sent = []
-  const session = { id: 'session-test' }
+  const session = {
+    id: 'session-test',
+    get seq() { return sessionState.seq },
+    get status() { return sessionState.status },
+    snapshotEvents(from = 0) { return sessionState.events.slice(from) },
+  }
   const agent = {
     session,
     followup: message => followups.push(message),
@@ -42,7 +50,8 @@ function createHarness(stateFile) {
             session.id = request.sessionId
           },
           resolveAgent: async sessionId => {
-            agent.session = { id: sessionId }
+            // 保持同一个 session 对象（含 snapshotEvents/seq/status），只更新 id
+            session.id = sessionId
             return { agent }
           },
         }
@@ -55,7 +64,13 @@ function createHarness(stateFile) {
     },
   }
   const mail = {
-    send: async options => sent.push(options),
+    send: async options => {
+      if (options.__failTimes && options.__failTimes > 0) {
+        options.__failTimes -= 1
+        throw new Error('smtp down')
+      }
+      sent.push(options)
+    },
     downloadAttachment: async ({ uid, name, destDir }) => ({ path: join(destDir, name), name, size: 10, contentType: 'text/plain', uid }),
   }
   const bridge = new SessionBridge({
@@ -68,10 +83,12 @@ function createHarness(stateFile) {
       replyTagPrefix: 'dsh',
       threadStateFile: stateFile,
       maxAttachmentMB: 10,
+      ...(options.config ?? {}),
     },
     mail,
+    onAgentReady: agentInstance => ready.push(String(agentInstance.session.id)),
   })
-  return { created, followups, selections, sent, session, agent, bridge, mail }
+  return { created, followups, selections, sent, session, agent, bridge, mail, ready, sessionState }
 }
 
 const harness = createHarness(threadStateFile)
@@ -174,7 +191,56 @@ await second.bridge.onMail({
 assert.equal(second.created.filter(item => item.sessionId).length, 0, '持久化后回复不应新建会话')
 assert.ok(second.followups[0].content[0].text.includes('重启之后还能继续吗'))
 
-// 8. 适配器必须同时转发 send 与 downloadAttachment（M1 工具依赖后者）
+// 8. onAgentReady 回调（工具白名单挂载点）应被触发
+assert.ok(harness.ready.length >= 1, '新建/续聊会话应触发 onAgentReady')
+
+// 9. 发送失败会退避重试，成功后只发一封
+{
+  const retryHarness = createHarness(join(workspaceRoot, '_state', 'retry.json'), { config: { sendRetryDelaysMs: [5, 5] } })
+  await retryHarness.bridge.init()
+  const originalSend = retryHarness.mail.send
+  let failures = 2
+  retryHarness.mail.send = async options => {
+    if (failures-- > 0) throw new Error('smtp down')
+    return originalSend(options)
+  }
+  await retryHarness.bridge.onMail({ uid: 1, from: 'owner@example.com', subject: 'retry', text: 'x', messageId: '<r1@x>' })
+  const sessionId = retryHarness.created[0].sessionId
+  retryHarness.bridge.onSessionEvent({ id: sessionId }, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: 'retry ok' }] } } })
+  retryHarness.bridge.onSessionEvent({ id: sessionId }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.equal(retryHarness.sent.length, 1, '两次失败后应重试成功且只发一封')
+  assert.equal(retryHarness.sent[0].text.includes('retry ok'), true)
+}
+
+// 10. 崩溃恢复：持久化的 pending 在新实例加载后补发回信
+{
+  const crashState = join(workspaceRoot, '_state', 'crash.json')
+  const before = createHarness(crashState)
+  await before.bridge.init()
+  await before.bridge.onMail({ uid: 5, from: 'owner@example.com', subject: 'crash', text: '崩溃测试', messageId: '<c1@x>' })
+  await before.bridge.saveNow()
+  const crashSessionId = before.created[0].sessionId
+
+  const after = createHarness(crashState, {
+    sessionEvents: [
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '恢复后的回答' }] } } },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    ],
+    sessionSeq: 10,
+  })
+  await after.bridge.init()
+  assert.equal(after.bridge.pending.size, 1, '新实例应加载到待回信记录')
+  await after.bridge.recoverPending()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(after.sent.length, 1, '崩溃恢复应补发一封回信')
+  assert.ok(after.sent[0].text.includes('恢复后的回答'), '补发内容应来自会话日志')
+  assert.equal(after.bridge.pending.size, 0, '补发后应清理 pending')
+  assert.ok(crashSessionId)
+}
+
+// 11. 适配器必须同时转发 send 与 downloadAttachment（M1 工具依赖后者）
 const calls = []
 const adapter = createMailAdapter(() => ({
   send: options => { calls.push(['send', options]); return Promise.resolve('sent') },
