@@ -11,6 +11,11 @@ import { SessionBridge } from './lib/bridge.js'
 import { loadMailcliConfig, MailClient } from './lib/mail.js'
 import { setLogFile, writeLog } from './lib/log.js'
 
+/** 是否启用邮件会话的工具白名单（mailTools.enabled，默认 true）。 */
+export function shouldGuardMailTools(config) {
+  return config?.mailTools?.enabled !== false
+}
+
 /** 邮件会话默认允许的工具：只保留文件/搜索/只读类能力 + 我们自己的附件工具。 */
 const DEFAULT_MAIL_TOOLS = [
   'bash', 'read', 'write', 'edit', 'glob', 'grep', 'read_image',
@@ -57,11 +62,16 @@ export function apply(ctx, config) {
   })
 
   // 邮件会话的工具白名单：模型可以看见/调用全局工具，但 guard 在真正执行前拦截
+  const guardMailTools = shouldGuardMailTools(config)
   const allowedTools = new Set((config.mailTools?.allow ?? DEFAULT_MAIL_TOOLS).map(String))
+  writeLog('info', guardMailTools
+    ? `工具白名单：开启（${allowedTools.size} 个允许项）`
+    : '工具白名单：已关闭（邮件会话可使用全部工具）')
   const guardedSessions = new Set()
   const guardDisposers = []
 
   const guardAgent = agent => {
+    if (!guardMailTools) return
     const sessionId = String(agent?.session?.id ?? '')
     if (!sessionId || !bridge.isMailSession(sessionId) || guardedSessions.has(sessionId)) return
     try {

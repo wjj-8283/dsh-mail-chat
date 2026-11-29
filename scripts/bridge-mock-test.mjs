@@ -13,7 +13,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionBridge } from '../lib/bridge.js'
-import { createMailAdapter } from '../index.js'
+import { createMailAdapter, shouldGuardMailTools } from '../index.js'
 import { setLogFile } from '../lib/log.js'
 
 const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-mail-chat-test-'))
@@ -278,6 +278,12 @@ assert.ok(harness.ready.length >= 1, '新建/续聊会话应触发 onAgentReady'
   assert.ok(after.sent[0].text.includes('DSH 关闭被中断'), '应说明是关闭导致的中断')
   assert.equal(after.bridge.pending.size, 0, '补发后应清理 pending')
 }
+
+// 10.5 工具白名单开关
+assert.equal(shouldGuardMailTools({}), true, '默认应开启工具白名单')
+assert.equal(shouldGuardMailTools({ mailTools: { allow: ['bash'] } }), true, '只配 allow 时仍默认开启')
+assert.equal(shouldGuardMailTools({ mailTools: { enabled: false } }), false, 'enabled=false 应关闭白名单')
+assert.equal(shouldGuardMailTools({ mailTools: { enabled: true } }), true)
 
 // 11. 适配器必须同时转发 send 与 downloadAttachment（M1 工具依赖后者）
 const calls = []

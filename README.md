@@ -57,6 +57,8 @@ mailcli test --all
 | `stateFile` / `threadStateFile` | 游标与线程映射的持久化位置 |
 | `debugLog` | 文件日志位置 |
 | `maxAttachmentMB` | `mail_attachment` 单文件上限 |
+| `mailTools.enabled` | 是否启用邮件会话的工具白名单，默认 `true`；`false` 则邮件会话可用全部工具（风险更高） |
+| `mailTools.allow` | 白名单开启时允许的工具名列表 |
 
 改完配置重启 DSH 生效。
 
