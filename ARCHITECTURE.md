@@ -609,5 +609,6 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 | 退出时无回复、重启也不补发 | ① `bridge.stop()` 清空 `pending` 并保存空状态，恢复依据丢失；② `turn/end` 的 `aborted/disposed` 分支仍尝试发信，退出期间必失败 | stop 不再清 pending；disposed 中止时保留 pending 并**同步落盘**；重启后由巡检补发「上一轮因 DSH 关闭被中断」 |
 | 状态可能来不及落盘 | 保存是 200ms 防抖 + 异步写 | 投递消息后、退出中止时改为**同步写** |
 | IDLE 提升不明显 | QQ 服务器 EXISTS 推送不及时 | 轮询兜底从 15s 调到 5s，IDLE 仍保留（能推就更快） |
+| 白名单漏了 `read_image` | 默认允许清单按"文件/搜索"直觉列，漏了图片读取 | 已加 `read_image`；白名单配置在 `mailTools.allow`，按需追加 |
 
 > 说明：没有另建 `mail` agent preset（那属于 profile 环境变更），而是用运行期 `agent.ctx` 上的工具 guard 达到同样的能力收敛效果；权限档位仍由会话默认权限控制，工作区限制依赖 `workspace-write`。

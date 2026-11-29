@@ -26,6 +26,7 @@
             - edit
             - glob
             - grep
+            - read_image
             - web_search
             - web_fetch
             - present

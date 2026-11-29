@@ -13,7 +13,7 @@ import { setLogFile, writeLog } from './lib/log.js'
 
 /** 邮件会话默认允许的工具：只保留文件/搜索/只读类能力 + 我们自己的附件工具。 */
 const DEFAULT_MAIL_TOOLS = [
-  'bash', 'read', 'write', 'edit', 'glob', 'grep',
+  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'read_image',
   'web_search', 'web_fetch', 'present', 'todo_write', 'skill', 'mail_attachment',
 ]
 
