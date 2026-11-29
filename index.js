@@ -1,0 +1,97 @@
+/**
+ * dsh-mail-chat —— 把邮件变成 DSH 会话通道的 Host bundle（M1）。
+ *
+ * 流程：
+ *   IMAP 轮询 → 白名单邮件 → 新建/复用 DSH 会话 → followup 注入正文
+ *   → 监听 turn/end → 抽取回答 → SMTP 回信
+ *
+ * 配置见 cordis.patch.yml；邮箱凭据直接复用 ~/.mailcli.json（0600）。
+ */
+import { SessionBridge } from './lib/bridge.js'
+import { loadMailcliConfig, MailClient } from './lib/mail.js'
+import { setLogFile, writeLog } from './lib/log.js'
+
+/** 依赖的 DSH 服务；任一缺失时插件保持未激活。 */
+export const inject = ['sessionController', 'sessions', 'workspaceRegistry', 'sessionTitle']
+
+/**
+ * 把 MailClient 包装成桥需要的窄接口（send + downloadAttachment）。
+ * 独立导出便于单测：两个方法都必须转发到真实客户端，漏一个就会让工具报
+ * “当前邮件 Provider 不支持下载附件”。
+ * @param {() => any | undefined} getClient 延迟取邮件客户端
+ */
+export function createMailAdapter(getClient) {
+  const requireClient = () => {
+    const client = getClient()
+    if (!client) throw new Error('邮件客户端尚未就绪')
+    return client
+  }
+  return {
+    send: options => requireClient().send(options),
+    downloadAttachment: options => requireClient().downloadAttachment(options),
+  }
+}
+
+/**
+ * Host plugin 入口。
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {object} config 插件配置
+ */
+export function apply(ctx, config) {
+  setLogFile(config.debugLog ?? '~/dsh-mail-workspace/_logs/plugin.log')
+  writeLog('info', `apply()：mailcliConfig=${config.mailcliConfig ?? '~/.mailcli.json'} workspaceRoot=${config.workspaceRoot ?? '~/dsh-mail-workspace'} startupBacklog=${config.startupBacklog ?? 0} pollSeconds=${config.pollSeconds ?? 25}`)
+  /** @type {MailClient | undefined} */
+  let mailClient
+  const bridge = new SessionBridge({
+    ctx,
+    config,
+    // 延迟绑定：MailClient 在异步初始化后才有
+    mail: createMailAdapter(() => mailClient),
+  })
+
+  ctx.on('session/event', (session, event) => {
+    bridge.onSessionEvent(session, event)
+  })
+
+  ctx.effect(() => () => {
+    bridge.stop()
+    void mailClient?.stop()
+  })
+
+  // 只对邮件会话暴露 mail_attachment 工具
+  ctx.inject(['tools'], toolCtx => {
+    toolCtx.effect(() => {
+      try {
+        const disposer = toolCtx.tools.register(bridge.toolDefinition(), {
+          when: ({ agent }) => Boolean(agent?.session?.id && bridge.isMailSession(agent.session.id)),
+        })
+        writeLog('info', 'mail_attachment 工具已注册')
+        return disposer
+      } catch (error) {
+        writeLog('error', `mail_attachment 工具注册失败：${error instanceof Error ? error.message : String(error)}`)
+        return () => {}
+      }
+    })
+  })
+
+  void (async () => {
+    try {
+      await bridge.init()
+      const mailConfig = await loadMailcliConfig(config.mailcliConfig ?? '~/.mailcli.json')
+      mailClient = new MailClient({
+        config: mailConfig,
+        ctx,
+        pollSeconds: Number(config.pollSeconds ?? 25),
+        startupBacklog: Number(config.startupBacklog ?? 0),
+        stateFile: config.stateFile ?? '~/dsh-mail-workspace/_state/mail-state.json',
+        onMail: mail => bridge.onMail(mail),
+      })
+      await mailClient.start()
+      ctx.logger?.info?.(`dsh-mail-chat: 已启动（${mailConfig.user}，轮询 ${config.pollSeconds ?? 25}s）`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      ctx.logger?.error?.(`dsh-mail-chat: 启动失败：${message}`)
+      writeLog('error', `启动失败：${message}`)
+    }
+  })()
+}

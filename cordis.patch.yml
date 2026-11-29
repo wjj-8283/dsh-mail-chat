@@ -1,0 +1,26 @@
+- insert:
+    - id: dsh-mail-chat
+      name: '@local/dsh-mail-chat'
+      config:
+        # 邮箱凭据直接复用 mailcli 配置（0600），不在这里写任何密码
+        mailcliConfig: '~/.mailcli.json'
+        pollSeconds: 15
+        # 首次启动时补处理最近 N 封历史邮件；游标已持久化，重启不会再补处理（保持 0 即可）
+        startupBacklog: 0
+        # 文件日志，便于排查（Host 的 console 看不到）
+        debugLog: '~/dsh-mail-workspace/_logs/plugin.log'
+        # 持久化游标/已处理 Message-ID，避免重启后重复回信
+        stateFile: '~/dsh-mail-workspace/_state/mail-state.json'
+        # 线程映射持久化：重启后回复邮件仍能路由回原会话
+        threadStateFile: '~/dsh-mail-workspace/_state/threads.json'
+        # 附件下载上限（MB）
+        maxAttachmentMB: 10
+        # 所有邮件会话共用这一个目录，首次运行会自动注册为侧栏项目
+        workspaceRoot: '~/dsh-mail-workspace'
+        workspaceTitle: '邮件会话'
+        # 白名单：只接受这些地址发来的邮件（按实际收信人地址配置）
+        allowlist: ['you@example.com']
+        model:
+          provider: 'opencode-go'
+          model: 'deepseek-v4.1-flash'
+        replyTagPrefix: 'dsh'

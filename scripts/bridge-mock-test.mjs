@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+/**
+ * 会话桥的本地 mock 测试（不连 DSH、不发真实邮件、不需要网络）。
+ *
+ * 覆盖：白名单过滤 → 新建会话 → 注入消息 → 回合正常结束回信 →
+ *       回复回信追加到同一会话 → 错误回合发「摘要 + 日志附件」 →
+ *       mail_attachment 工具（list/download）→ 线程映射跨实例持久化。
+ *
+ * 用法：node scripts/bridge-mock-test.mjs
+ */
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SessionBridge } from '../lib/bridge.js'
+import { createMailAdapter } from '../index.js'
+import { setLogFile } from '../lib/log.js'
+
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-mail-chat-test-'))
+const threadStateFile = join(workspaceRoot, '_state', 'threads.json')
+setLogFile(join(workspaceRoot, '_logs', 'plugin.log'))
+
+function createHarness(stateFile) {
+  const created = []
+  const followups = []
+  const selections = []
+  const sent = []
+  const session = { id: 'session-test' }
+  const agent = {
+    session,
+    followup: message => followups.push(message),
+    model: { select: selection => selections.push(selection) },
+  }
+  const ctx = {
+    logger: {},
+    sessions: { flush: async () => true },
+    get(name) {
+      if (name === 'sessionController') {
+        return {
+          create: async request => {
+            created.push(request)
+            session.id = request.sessionId
+          },
+          resolveAgent: async sessionId => {
+            agent.session = { id: sessionId }
+            return { agent }
+          },
+        }
+      }
+      if (name === 'workspaceRegistry') {
+        return { resolveByPath: async () => ({ attachSession: async id => created.push({ attached: id }) }) }
+      }
+      if (name === 'sessionTitle') return { get: () => undefined, rename: () => {} }
+      return undefined
+    },
+  }
+  const mail = {
+    send: async options => sent.push(options),
+    downloadAttachment: async ({ uid, name, destDir }) => ({ path: join(destDir, name), name, size: 10, contentType: 'text/plain', uid }),
+  }
+  const bridge = new SessionBridge({
+    ctx,
+    config: {
+      workspaceRoot,
+      workspaceTitle: '邮件会话',
+      allowlist: ['owner@example.com'],
+      model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
+      replyTagPrefix: 'dsh',
+      threadStateFile: stateFile,
+      maxAttachmentMB: 10,
+    },
+    mail,
+  })
+  return { created, followups, selections, sent, session, agent, bridge, mail }
+}
+
+const harness = createHarness(threadStateFile)
+const { created, followups, sent, bridge } = harness
+await bridge.init()
+
+// 1. 非白名单邮件：忽略
+await bridge.onMail({ uid: 1, from: 'stranger@example.com', subject: 'spam', text: 'x', messageId: '<s1@x>' })
+assert.equal(created.length, 0, '非白名单不应建会话')
+
+// 2. 白名单新邮件：建会话 + 注入（附件只给清单）
+await bridge.onMail({
+  uid: 2,
+  from: 'owner@example.com',
+  subject: '[DSH] 帮我看下报错',
+  date: '2026-11-30T00:00:00Z',
+  text: '程序报错了',
+  messageId: '<m1@example.com>',
+  references: [],
+  attachments: [{ name: 'log.txt', contentType: 'text/plain', size: 1024 }],
+})
+const sessionId = created[0].sessionId
+assert.ok(sessionId.startsWith('session-'), '会话 id 形如 session-<uuid>')
+assert.ok(followups[0].content[0].text.includes('程序报错了'), '邮件正文应进入模型输入')
+assert.ok(followups[0].content[0].text.includes('log.txt'), '附件清单应进入模型输入')
+assert.ok(followups[0].content[0].text.includes('mail_attachment'), '应提示可用 mail_attachment 工具')
+assert.equal(followups[0].source.kind, 'mail')
+assert.equal(harness.selections.length, 1, '应固定一次模型')
+
+// 3. 正常回合：回一封信（无附件）
+bridge.onSessionEvent(
+  { id: sessionId },
+  { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '报错原因是 A，改法如下……' }] } } },
+)
+bridge.onSessionEvent({ id: sessionId }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+await new Promise(resolve => setTimeout(resolve, 30))
+assert.equal(sent.length, 1, '回合结束应回一封信')
+assert.ok(sent[0].subject.startsWith('Re: [DSH] 帮我看下报错'), '主题保留原标题')
+assert.ok(sent[0].subject.includes('[dsh-'))
+assert.ok(sent[0].text.includes('报错原因是 A'))
+assert.equal(sent[0].inReplyTo, '<m1@example.com>')
+assert.ok(sent[0].messageId, '应生成我们自己的 Message-ID')
+assert.equal((sent[0].attachments ?? []).length, 0, '正常回信不带附件')
+
+// 5. mail_attachment 工具：list 与 download
+const tool = bridge.toolDefinition()
+assert.equal(tool.name, 'mail_attachment')
+const listResult = await tool.execute({ action: 'list' }, { agent: { session: { id: sessionId } } })
+assert.equal(listResult.attachments[0].name, 'log.txt', '工具应列出附件')
+const downloadResult = await tool.execute({ action: 'download', name: 'log.txt' }, { agent: { session: { id: sessionId } } })
+assert.ok(downloadResult.path.endsWith('log.txt'), '工具应返回下载路径')
+assert.equal(bridge.isMailSession(sessionId), true)
+assert.equal(bridge.isMailSession('session-other'), false, '非邮件会话不暴露工具')
+
+// 4. 回复我们的回信：追加到同一会话
+await bridge.onMail({
+  uid: 3,
+  from: 'owner@example.com',
+  subject: 'Re: [DSH] 帮我看下报错 [dsh-x]',
+  text: '那 B 呢？',
+  messageId: '<m2@example.com>',
+  inReplyTo: sent[0].messageId,
+  references: ['<m1@example.com>', sent[0].messageId],
+})
+assert.equal(created.filter(item => item.sessionId).length, 1, '回复不应新建会话')
+assert.ok(followups[1].content[0].text.includes('那 B 呢？'), '回复正文应追加进会话')
+
+// 6. 错误回合：正文摘要 + 日志附件
+bridge.onSessionEvent({ id: sessionId }, { type: 'tool/call', data: { turn: 2, step: 1, callId: 'c1', name: 'bash', arguments: '{"command":"ls"}' } })
+bridge.onSessionEvent(
+  { id: sessionId },
+  { type: 'tool/result', data: { turn: 2, step: 1, message: { isError: true, content: [{ type: 'text', text: 'command failed' }] }, error: { code: 'E_BASH', reason: 'boom' } } },
+)
+bridge.onSessionEvent(
+  { id: sessionId },
+  { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { code: 'LLM_UNKNOWN', message: 'boom', stack: 'Error: boom\n  at x' } } } },
+)
+await new Promise(resolve => setTimeout(resolve, 30))
+assert.equal(sent.length, 2, '错误回合也要回信')
+assert.ok(sent[1].text.includes('执行失败'), '错误回信应说明失败')
+assert.equal(sent[1].attachments?.length, 1, '错误回信应带日志附件')
+const logContent = await readFile(join(workspaceRoot, '_logs', sent[1].attachments[0].filename), 'utf8')
+assert.ok(logContent.includes('LLM_UNKNOWN'), '日志里应有错误码')
+assert.ok(logContent.includes('bash'), '日志里应有最近工具调用')
+
+// 7. 持久化：换一个新实例加载同一 state 文件，回复仍能路由回原会话
+await bridge.saveNow()
+const second = createHarness(threadStateFile)
+await second.bridge.init()
+assert.equal(second.bridge.findThreadSession({ inReplyTo: sent[0].messageId }), sessionId, '重启后线程映射应保留')
+await second.bridge.onMail({
+  uid: 9,
+  from: 'owner@example.com',
+  subject: 'Re: [DSH] 帮我看下报错 [dsh-x]',
+  text: '重启之后还能继续吗',
+  messageId: '<m3@example.com>',
+  inReplyTo: sent[0].messageId,
+  references: [sent[0].messageId],
+})
+assert.equal(second.created.filter(item => item.sessionId).length, 0, '持久化后回复不应新建会话')
+assert.ok(second.followups[0].content[0].text.includes('重启之后还能继续吗'))
+
+// 8. 适配器必须同时转发 send 与 downloadAttachment（M1 工具依赖后者）
+const calls = []
+const adapter = createMailAdapter(() => ({
+  send: options => { calls.push(['send', options]); return Promise.resolve('sent') },
+  downloadAttachment: options => { calls.push(['downloadAttachment', options]); return Promise.resolve('downloaded') },
+}))
+await adapter.send({ to: 'x' })
+await adapter.downloadAttachment({ uid: 1 })
+assert.deepEqual(calls.map(item => item[0]), ['send', 'downloadAttachment'], '适配器应转发两个方法')
+let missing
+try {
+  createMailAdapter(() => undefined).send({})
+} catch (error) {
+  missing = error
+}
+assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
+
+console.log('bridge mock test OK')
+console.log('  会话:', sessionId)
+console.log('  注入消息:', followups.length)
+console.log('  回信:', sent.length, '（其中错误信带附件）')
+console.log('  线程映射持久化: OK')

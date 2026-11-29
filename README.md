@@ -1,0 +1,105 @@
+# dsh-mail-chat
+
+把**邮件**变成 DeepSeek Harness（DSH）的会话通道。
+
+- 白名单发件人的邮件到达 → 自动新建一个 DSH 会话，正文作为用户消息投递进去；
+- 在邮件客户端里**回复那封回信** → 追加到同一个会话（靠 `In-Reply-To` / `References` + 主题里的 `[dsh-xxxxxxxx]` 标记路由）；
+- 每个回合结束 → 把最终回答自动回信给你；回合报错 → 回「摘要正文 + 完整日志附件」；
+- 会话同时出现在 DSH 桌面端侧栏的「邮件会话」项目里，可以随时打开手动接管；
+- 邮件里的附件不自动下载，agent 需要时调用 `mail_attachment` 工具按需拉进工作区。
+
+```
+你的邮箱 ──▶ 专用 QQ 邮箱 ──IMAP/SMTP──▶ dsh-mail-chat bundle ──▶ DSH 会话
+                                            │
+                                            └─▶ 回合结束/报错 ──▶ 回信
+```
+
+## 状态
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| M0 | 真实邮箱 → 建会话 → 回合回信（含登录、模型固定、侧栏可见） | ✅ 已验收 |
+| M1 | 线程/游标持久化、白名单、错误邮件、`mail_attachment` 附件工具 | ✅ 已验收 |
+| M2 | IDLE、失败重试、崩溃补偿、`mail` preset 收紧、审批邮件 | 待开始 |
+| M3 | 出站附件、HTML 回信、更多邮箱 Provider | 计划中 |
+
+## 快速开始
+
+### 1. 准备邮箱（直接复用 mailcli 配置）
+
+```bash
+mailcli config preset qq          # 已配置过可跳过
+mailcli config set user '<专用QQ邮箱地址>'
+mailcli config set password '<授权码>'   # 网页端开启 IMAP/SMTP 后生成的授权码，不是登录密码
+mailcli config set from_addr '<专用QQ邮箱地址>'
+mailcli test --all
+```
+
+凭据只存在 `~/.mailcli.json`（0600），插件运行时读取，不写进 yml、不写日志。
+
+### 2. 安装 bundle
+
+在 DSH 的 **设置 → 插件 → 添加插件** 里选择本目录，或让 agent 用 `plugin_manager install_bundle` 安装。
+装好后**重启 DSH 桌面端**（本地 link 的代码在启动时加载）。
+
+### 3. 配置
+
+`cordis.patch.yml` 里的字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `mailcliConfig` | 邮箱配置文件，默认 `~/.mailcli.json` |
+| `pollSeconds` | 轮询间隔，默认 15 |
+| `allowlist` | 允许触发的发件人地址（`['*']` 仅用于测试） |
+| `workspaceRoot` / `workspaceTitle` | 邮件会话的工作目录与侧栏项目名 |
+| `model` | 固定模型（不可用时回退默认） |
+| `stateFile` / `threadStateFile` | 游标与线程映射的持久化位置 |
+| `debugLog` | 文件日志位置 |
+| `maxAttachmentMB` | `mail_attachment` 单文件上限 |
+
+改完配置重启 DSH 生效。
+
+## 排查
+
+```bash
+tail -50 ~/dsh-mail-workspace/_logs/plugin.log          # 插件日志
+cat ~/dsh-mail-workspace/_state/mail-state.json         # 收信游标 + 已处理 Message-ID
+cat ~/dsh-mail-workspace/_state/threads.json            # 邮件线程 → 会话映射
+ls ~/dsh-mail-workspace/_attachments/                   # 按需下载的附件
+ls ~/.dsh/sessions/--Users-*-dsh-mail-workspace--/      # 邮件会话的持久化日志
+```
+
+## 开发与测试
+
+| 文件 | 用途 |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 架构设计、DSH 集成点、决策记录、里程碑 |
+| [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md) | 新增邮箱/登录方式的 Provider 契约与清单 |
+| `node scripts/bridge-mock-test.mjs` | 会话桥全链路 mock 测试（不发真实邮件） |
+| `python3 scripts/mail-smoke.py test\|inbox\|reply` | 真实邮箱 IMAP/SMTP 冒烟（零依赖） |
+| `node scripts/graph-smoke.mjs` | Outlook/Graph 备用冒烟（暂缓，留档） |
+
+```bash
+node scripts/bridge-mock-test.mjs     # 期望输出 bridge mock test OK
+python3 scripts/mail-smoke.py inbox   # 用 ~/.mailcli.json 的真实连接
+```
+
+## 目录结构
+
+```
+index.js              # Host plugin 入口：服务注入、轮询启动、工具注册
+lib/mail.js           # IMAP 轮询 / 正文清理 / SMTP 回信 / 附件下载
+lib/bridge.js         # 邮件 → 会话桥（路由、注入、回信、错误邮件、工具定义）
+lib/log.js            # 文件日志
+cordis.patch.yml      # 插件配置（bundle patch）
+locale/ icon.svg docs/# 插件管理器展示资源
+scripts/              # 冒烟 / mock / Graph 测试脚本
+```
+
+## 已知限制
+
+- 只在 DSH 桌面端运行期间收信；App 关闭时邮件在服务器排队，下次启动继续。
+- 白名单外的邮件直接忽略（不会回「未授权」）。
+- 需要审批的操作无法在邮件里批准：v1 回信提示去 GUI 处理。
+- 附件按需下载依赖邮件还在邮箱里；被清理后工具会明确报错。
+- 工作区 `~/dsh-mail-workspace` 是邮件会话的默认落点，agent 的权限应配合 `workspace-write` 使用。

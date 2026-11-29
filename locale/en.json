@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Mail chat",
+    "description": "Turn email into a DSH session channel: inbound mail starts a session, finished turns reply by mail."
+  }
+}

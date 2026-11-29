@@ -1,0 +1,17 @@
+# dependencies / build output
+node_modules/
+dist/
+
+# local secrets & runtime state — never commit
+.graph-token.json
+.secrets/
+*.token.json
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# local npm cache (root-owned ~/.npm workaround)
+.npm-cache/
