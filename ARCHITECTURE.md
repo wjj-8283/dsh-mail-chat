@@ -601,4 +601,13 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 | IMAP IDLE | ✅ 已实现（待真实环境验证） | imapflow 空闲自动 IDLE，`exists` 事件即触发拉取；轮询保留为兜底 |
 | 真实环境复测 | ⏳ 待重启验证 | IDLE 响应速度、白名单拦截效果、崩溃恢复（需人为杀进程） |
 
+### 17.1 真机复测发现并修复的问题（2026-11-30）
+
+| 问题 | 根因 | 修复 |
+| --- | --- | --- |
+| 工具白名单没生效 | 新建会话时 `onAgentReady` 在 `threads.set()` **之前**调用，`isMailSession()` 返回 false，guard 被跳过；只有 GUI 里再次恢复会话时才补挂 | 先登记线程再回调；guard 拒绝时写日志便于核对 |
+| 退出时无回复、重启也不补发 | ① `bridge.stop()` 清空 `pending` 并保存空状态，恢复依据丢失；② `turn/end` 的 `aborted/disposed` 分支仍尝试发信，退出期间必失败 | stop 不再清 pending；disposed 中止时保留 pending 并**同步落盘**；重启后由巡检补发「上一轮因 DSH 关闭被中断」 |
+| 状态可能来不及落盘 | 保存是 200ms 防抖 + 异步写 | 投递消息后、退出中止时改为**同步写** |
+| IDLE 提升不明显 | QQ 服务器 EXISTS 推送不及时 | 轮询兜底从 15s 调到 5s，IDLE 仍保留（能推就更快） |
+
 > 说明：没有另建 `mail` agent preset（那属于 profile 环境变更），而是用运行期 `agent.ctx` 上的工具 guard 达到同样的能力收敛效果；权限档位仍由会话默认权限控制，工作区限制依赖 `workspace-write`。

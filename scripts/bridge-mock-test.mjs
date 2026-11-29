@@ -240,6 +240,34 @@ assert.ok(harness.ready.length >= 1, '新建/续聊会话应触发 onAgentReady'
   assert.ok(crashSessionId)
 }
 
+// 11. 应用退出（turn/end aborted/disposed）：保留 pending 并在下次启动补发
+{
+  const state = join(workspaceRoot, '_state', 'quit.json')
+  const before = createHarness(state)
+  await before.bridge.init()
+  await before.bridge.onMail({ uid: 7, from: 'owner@example.com', subject: '退出测试', text: '退出时还在跑', messageId: '<q1@x>' })
+  const sid = before.created[0].sessionId
+  before.bridge.onSessionEvent({ id: sid }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'disposed' } } } })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(before.sent.length, 0, '退出中止时不应该尝试发信')
+  assert.equal(before.bridge.pending.size, 1, '退出中止时应保留待回信记录')
+
+  const after = createHarness(state, {
+    sessionEvents: [
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'disposed' } } } },
+    ],
+    sessionSeq: 5,
+  })
+  await after.bridge.init()
+  assert.equal(after.bridge.pending.size, 1, '重启后应加载到退出时的待回信记录')
+  await after.bridge.recoverPending()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(after.sent.length, 1, '重启后应补发一封说明')
+  assert.ok(after.sent[0].text.includes('DSH 关闭被中断'), '应说明是关闭导致的中断')
+  assert.equal(after.bridge.pending.size, 0, '补发后应清理 pending')
+}
+
 // 11. 适配器必须同时转发 send 与 downloadAttachment（M1 工具依赖后者）
 const calls = []
 const adapter = createMailAdapter(() => ({

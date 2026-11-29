@@ -70,6 +70,7 @@ export function apply(ctx, config) {
       const dispose = tools.guard(exec => {
         const name = String(exec?.name ?? '')
         if (allowedTools.has(name)) return undefined
+        writeLog('info', `工具白名单拒绝：${name}（会话 ${sessionId}）`)
         return { reason: `邮件会话只允许这些工具：${[...allowedTools].join(', ')}；已拒绝 ${name}` }
       })
       guardDisposers.push(dispose)

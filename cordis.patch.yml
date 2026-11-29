@@ -4,7 +4,7 @@
       config:
         # 邮箱凭据直接复用 mailcli 配置（0600），不在这里写任何密码
         mailcliConfig: '~/.mailcli.json'
-        pollSeconds: 15
+        pollSeconds: 5
         # 首次启动时补处理最近 N 封历史邮件；游标已持久化，重启不会再补处理（保持 0 即可）
         startupBacklog: 0
         # 文件日志，便于排查（Host 的 console 看不到）
