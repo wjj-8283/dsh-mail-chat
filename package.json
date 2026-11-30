@@ -19,7 +19,8 @@
     "icon.svg",
     "client.js",
     "lib/web.js",
-    "providers"
+    "providers",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
@@ -41,5 +42,6 @@
   "scripts": {
     "test": "node scripts/bridge-mock-test.mjs && node scripts/connector-mock-test.mjs && node scripts/web-routes-mock-test.mjs",
     "e2e": "node scripts/e2e-local-mail.mjs"
-  }
+  },
+  "license": "MIT"
 }

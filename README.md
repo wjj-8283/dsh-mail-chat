@@ -186,3 +186,7 @@ MAIL_DUMP=1 node scripts/live-content-check.mjs   # 同时打印每封回信正�
 - 邮件审批等待期间该回合会阻塞（默认最长 300 秒），超时按拒绝处理；应用重启会取消所有未决审批。
 - 附件按需下载依赖邮件还在邮箱里；被清理后工具会明确报错。
 - 工作区 `~/dsh-mail-workspace` 是邮件会话的默认落点，agent 的权限应配合 `workspace-write` 使用。
+
+## License
+
+[MIT](LICENSE) © 2026 wjj-8283
