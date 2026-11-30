@@ -33,7 +33,7 @@ dsh-mail-chat/
   index.js                     # bundle 入口：apply(ctx, config)
   src/core/                    # MailConnector / Router / SessionBridge / MailStore
   providers/
-    imap-smtp/                 # 第一版：QQ/163 授权码 + 标准 IMAP/SMTP
+    imap-smtp/                 # 第一版：QQ/163 授权码 + 标准 IMAP/SMTP（已实现）
       index.js                 # export default class implements MailProvider
       provider.json            # { id, version, configSchema, capabilities }
     outlook-graph/             # 暂缓：Graph API（调研与脚本保留）

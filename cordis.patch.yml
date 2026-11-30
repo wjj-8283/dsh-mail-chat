@@ -2,6 +2,11 @@
     - id: dsh-mail-chat
       name: '@local/dsh-mail-chat'
       config:
+        # 可选：显式指定 Provider（不写时按下面旧字段组装 imap-smtp）
+        # provider:
+        #   id: imap-smtp
+        #   # module: '/abs/path/to/provider/index.js'   # 外部 Provider
+        #   config: { mailcliConfig: '~/.mailcli.json', startupBacklog: 0, useIdle: true }
         # 邮箱凭据直接复用 mailcli 配置（0600），不在这里写任何密码
         mailcliConfig: '~/.mailcli.json'
         pollSeconds: 5

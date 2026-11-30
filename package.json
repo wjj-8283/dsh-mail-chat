@@ -18,7 +18,8 @@
     "docs",
     "icon.svg",
     "client.js",
-    "lib/web.js"
+    "lib/web.js",
+    "providers"
   ],
   "dsh": {
     "bundle": {

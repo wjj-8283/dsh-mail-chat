@@ -8,7 +8,7 @@
  * 配置见 cordis.patch.yml；邮箱凭据直接复用 ~/.mailcli.json（0600）。
  */
 import { SessionBridge } from './lib/bridge.js'
-import { loadMailcliConfig, MailClient } from './lib/mail.js'
+import { MailConnector } from './lib/connector.js'
 import { setLogFile, writeLog } from './lib/log.js'
 import { mountSettingsRoutes } from './lib/web.js'
 
@@ -164,19 +164,19 @@ export function apply(ctx, config) {
   void (async () => {
     try {
       await bridge.init()
-      const mailConfig = await loadMailcliConfig(config.mailcliConfig ?? '~/.mailcli.json')
-      mailClient = new MailClient({
-        config: mailConfig,
+      mailClient = new MailConnector({
+        config: {
+          ...config,
+          stateFile: config.stateFile ?? '~/dsh-mail-workspace/_state/mail-state.json',
+          maxAttachmentMB: config.maxAttachmentMB ?? 10,
+        },
         ctx,
-        pollSeconds: Number(config.pollSeconds ?? 25),
-        startupBacklog: Number(config.startupBacklog ?? 0),
-        useIdle: config.useIdle !== false,
-        stateFile: config.stateFile ?? '~/dsh-mail-workspace/_state/mail-state.json',
         onMail: mail => bridge.onMail(mail),
       })
       await mailClient.start()
       bridge.startMaintenance()
-      ctx.logger?.info?.(`dsh-mail-chat: 已启动（${mailConfig.user}，轮询 ${config.pollSeconds ?? 25}s）`)
+      const status = mailClient.status()
+      ctx.logger?.info?.(`dsh-mail-chat: 已启动（${status.user ?? '?'}，provider=${status.providerId ?? '?'}，轮询 ${status.pollSeconds ?? '?'}s）`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       ctx.logger?.error?.(`dsh-mail-chat: 启动失败：${message}`)

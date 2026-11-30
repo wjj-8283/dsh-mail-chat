@@ -1,9 +1,10 @@
-# dsh-mail-chat 架构设计（v0.11 · 出站附件）
+# dsh-mail-chat 架构设计（v0.12 · Provider 抽象落地）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
-> v0.11 变更：**出站附件**——`mail_attach` 工具排队工作区文件，随下一封回信发出；长回答自动转 `.md` 附件。
+> v0.12 变更：**Provider 抽象落地**——收发拆进 `providers/imap-smtp`，新增 `lib/providers.js` 注册表与 `lib/connector.js` 驱动层；旧配置自动兼容。
+> v0.11 变更：出站附件——`mail_attach` 工具排队工作区文件，随下一封回信发出；长回答自动转 `.md` 附件。
 > v0.10 变更：设置界面——Client 设置页（`settings.section`）+ Host 侧 `/mail-chat/*` API（读取状态、写配置、测试连接、看日志）。
 > v0.9 变更：M2 实现——发送退避重试 + 崩溃恢复补偿；邮件会话工具白名单 guard；IMAP IDLE 实时收信。
 > v0.8 变更：M1 验收通过（真实邮箱 + 真实附件，`mail_attachment` 工具链路跑通）；补 README 与开发/测试入口。
@@ -651,3 +652,21 @@ settings.section 「邮件会话」  ──fetch──▶  GET  /mail-chat/state
 - **投递**：排队的附件在下一封回信（正常回答或错误邮件）中作为 MIME 附件发出；发送成功后清空队列，发送失败保留队列供重试/巡检复用。
 - **长回答**：正文超过 `maxReplyChars` 时截断，并把完整回答作为 `answer-<sid8>-t<turn>.md` 附件；正文里注明附件名。
 - **失败隔离**：读不到某个附件只记日志、不阻塞回信；越界路径/超限/可执行文件在工具调用时直接返回错误。
+
+## 20. Provider 抽象落地（v0.12）
+
+代码结构与 `PROVIDER_GUIDE.md` 对齐：
+
+```
+lib/connector.js        ← 驱动层：轮询调度 / 游标+去重持久化 / 转发（不 import 邮箱库）
+lib/providers.js        ← 注册表：内置 BUILTIN + provider.module 外部加载 + 旧配置兼容
+providers/imap-smtp/    ← 第一个 Provider（QQ/163 标准 IMAP+SMTP，授权码）
+lib/bridge.js           ← 会话桥（与 Provider 无关）
+```
+
+- **配置**：`provider: { id, module?, config }`；不写则用旧字段组装 `imap-smtp`，老部署免迁移。
+- **游标语义**：Provider 拥有 `{uidValidity, lastUid}`；connector 只保存/回传，不解释。
+- **去重**：`dedupeKey`（Message-ID）由 connector 持久化到 `_state/mail-state.json`；跨重启不重复投递。
+- **能力声明**：`static capabilities = { idle, nativeReply, attachments, outboundAttachments }`；connector 按能力降级。
+- **验证**：新增 `scripts/connector-mock-test.mjs`（外部 mock Provider 走完整轮询/去重/持久化/转发），并对真实 QQ 邮箱跑通 `imap-smtp` 的 init/poll/status/testConnection。
+- **升级说明**：旧版 `_state/mail-state.json` 是 `{lastUid, processed}`；新格式为 `{cursor, processed}`。旧文件会被当作"首次启动"并跳到最新 uid，不会重复回信。

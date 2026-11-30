@@ -96,6 +96,8 @@ ls ~/.dsh/sessions/--Users-*-dsh-mail-workspace--/      # 邮件会话的持久�
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 架构设计、DSH 集成点、决策记录、里程碑 |
 | [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md) | 新增邮箱/登录方式的 Provider 契约与清单 |
 | `node scripts/bridge-mock-test.mjs` | 会话桥全链路 mock 测试（不发真实邮件） |
+| `node scripts/connector-mock-test.mjs` | Provider 驱动层测试（轮询/去重/游标持久化/转发） |
+| `node scripts/web-routes-mock-test.mjs` | 设置页 Host API 测试（越权/字段白名单/连接测试） |
 | `python3 scripts/mail-smoke.py test\|inbox\|reply` | 真实邮箱 IMAP/SMTP 冒烟（零依赖） |
 | `node scripts/graph-smoke.mjs` | Outlook/Graph 备用冒烟（暂缓，留档） |
 
@@ -107,13 +109,17 @@ python3 scripts/mail-smoke.py inbox   # 用 ~/.mailcli.json 的真实连接
 ## 目录结构
 
 ```
-index.js              # Host plugin 入口：服务注入、轮询启动、工具注册
-lib/mail.js           # IMAP 轮询 / 正文清理 / SMTP 回信 / 附件下载
-lib/bridge.js         # 邮件 → 会话桥（路由、注入、回信、错误邮件、工具定义）
-lib/log.js            # 文件日志
-cordis.patch.yml      # 插件配置（bundle patch）
-locale/ icon.svg docs/# 插件管理器展示资源
-scripts/              # 冒烟 / mock / Graph 测试脚本
+index.js                    # Host plugin 入口：服务注入、启动、工具注册
+lib/connector.js            # Provider 驱动层：轮询调度、游标/去重持久化、转发
+lib/providers.js            # Provider 注册表（内置 + 外部 module 加载）
+providers/imap-smtp/        # 第一版 Provider：QQ/163 等标准 IMAP+SMTP
+lib/bridge.js               # 邮件 → 会话桥（路由、注入、回信、错误邮件、工具定义）
+lib/web.js                  # 设置页 Host API（/mail-chat/*）
+lib/util.js · lib/log.js    # 工具函数 / 文件日志
+client.js                   # 设置页（Client settings.section）
+cordis.patch.yml            # 插件配置（bundle patch）
+locale/ icon.svg docs/      # 插件管理器展示资源
+scripts/                    # 冒烟 / mock / Graph 测试脚本
 ```
 
 ## 已知限制
