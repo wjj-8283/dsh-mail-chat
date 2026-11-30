@@ -1,0 +1,10 @@
+{
+  "imap_host": "127.0.0.1",
+  "imap_port": 3143,
+  "smtp_host": "127.0.0.1",
+  "smtp_port": 3025,
+  "ssl": false,
+  "user": "bridge@example.com",
+  "password": "pass",
+  "from_addr": "bridge@example.com"
+}

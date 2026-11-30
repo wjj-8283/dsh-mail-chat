@@ -1,8 +1,9 @@
-# dsh-mail-chat 架构设计（v1.4 · 本地端到端测试 0.4.1）
+# dsh-mail-chat 架构设计（v1.5 · 独立 profile 真机联调 0.4.2）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
+> v1.5：独立 `mailtest` profile 真机联调（真实 DSH host + GreenMail + opencode-go-chat 免费模型），发布 0.4.2。
 > v1.4：GreenMail 真实协议端到端测试（`scripts/e2e-local-mail.mjs`），发布 0.4.1。
 > v1.3：Provider 设置接口（自定义 IMAP/SMTP + DSH 凭据）与邮件指令集，发布 0.4.0。
 > v1.2：设置页新增「默认工作区」（选已有工作区或手填目录/项目名），发布 0.3.1。
@@ -802,3 +803,38 @@ npm run e2e     # 真实协议（首次会自动下载 GreenMail jar 到 .cache/
 ```
 
 测试在临时目录跑，不碰真实邮箱与 `~/.dsh` 状态；GreenMail 由脚本自动启停（`--keep-server` 可保留）。
+
+## 26. 独立 profile 真机联调（v0.4.2）
+
+### 26.1 为什么
+
+E2E 脚本用 mock DSH 服务；真机联调用**另一个真实 DSH host**（web 模板）验证宿主集成：`sessionController`/工作区挂载/权限/工具白名单/设置 API/configEditor/真实模型调用。
+
+- profile：`~/.dsh/profiles/mailtest`（`dsh --profile mailtest --from-default-profile web` 创建，独立于 desktop）；
+- 邮件服务：GreenMail（SMTP 3025 / IMAP 3143，账号 `bridge@example.com` / `user@example.com`）；
+- 模型：自定义提供方 `llm-pi-ai` 的 `opencode-go-chat/beam-free`（配置模板见 `scripts/fixtures/mailtest-profile.patch.yml`）；
+- 插件配置：`mailcliConfig` 指向 `.cache/mailcli-greenmail.json`，工作区与状态隔离到 `~/dsh-mail-test-workspace`。
+
+### 26.2 实测结果
+
+| 场景 | 结果 |
+| --- | --- |
+| 邮件 → 建会话 → 真实模型回答 → 回信（线程头/页脚/模型名） | ✅ |
+| 回复回信 → 追加同一会话 | ✅ |
+| `/status`、`/model`（切换后回答页脚生效） | ✅ |
+| 入站附件 `mail_attachment`、出站附件 `mail_attach` | ✅ |
+| 设置 API 读写 + 配置重载 | ✅ |
+| 重启 profile：线程/游标持久化、续聊不新建 | ✅ |
+| 白名单开启后陌生发件人忽略 | ✅ |
+| 邮件审批 | 该 profile 审批策略为「不询问」，未触发；mock 与 GreenMail E2E 已覆盖 YES/NO 流程 |
+| 内容级校验（`live-content-check.mjs`） | 精确回答/线程头/主题标记唯一/`/model` 后页脚模型/出站附件字节/引用原文/自定义页脚占位符/长回答截断/`/status` 数值：全部 ✅ |
+| 错误邮件（真机） | 被上游废弃模型真实触发：摘要正文 + `error-*.log` 附件 ✅ |
+
+### 26.3 产物
+
+- `scripts/live-profile-test.mjs`：对运行中的 profile 发真实邮件并断言（支持 `MAIL_*` 环境变量覆盖地址/端口/账号）；
+- `scripts/live-content-check.mjs`：内容级断言（`MAIL_DUMP=1` 打印回信正文）；
+- 真机内容校验发现并修复：`/model` 后页脚未跟随线程模型、插件重载后出站附件队列丢失（现已随 `threads.json` 持久化）；
+- `scripts/fixtures/mailcli-greenmail.example.json`：本地 GreenMail 的 mailcli 配置；
+- `scripts/fixtures/mailtest-profile.patch.yml`：profile patch 模板；
+- README「本地 profile 真机联调」给出完整步骤与清理方式。

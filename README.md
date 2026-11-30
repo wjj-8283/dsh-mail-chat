@@ -14,7 +14,7 @@
                                             └─▶ 回合结束/报错 ──▶ 回信
 ```
 
-## 状态（v0.4.1）
+## 状态（v0.4.2）
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
@@ -105,6 +105,8 @@ ls ~/.dsh/sessions/--Users-*-dsh-mail-workspace--/      # 邮件会话的持久�
 | `node scripts/connector-mock-test.mjs` | Provider 驱动层测试（轮询/去重/游标持久化/转发） |
 | `node scripts/web-routes-mock-test.mjs` | 设置页 Host API 测试（越权/字段白名单/连接测试） |
 | `scripts/e2e-local-mail.mjs` | 真实协议端到端（GreenMail 内存 IMAP/SMTP）：收发/回信/附件/审批/指令/持久化 |
+| `scripts/live-profile-test.mjs` | 独立 profile 真机联调：续聊/指令/模型切换/双向附件/设置 API |
+| `scripts/live-content-check.mjs` | 真机内容级校验：正文/线程头/页脚/引用/附件字节/长回答截断/status 数值 |
 | `python3 scripts/mail-smoke.py test\|inbox\|reply` | 真实邮箱 IMAP/SMTP 冒烟（零依赖） |
 | `node scripts/graph-smoke.mjs` | Outlook/Graph 备用冒烟（暂缓，留档） |
 
@@ -129,6 +131,46 @@ cordis.patch.yml            # 插件配置（bundle patch）
 locale/ icon.svg docs/      # 插件管理器展示资源
 scripts/                    # 冒烟 / mock / Graph 测试脚本
 ```
+
+## 本地 profile 真机联调（可选，调插件本身时用）
+
+不碰桌面端 profile，起一个独立 DSH web profile + 本地邮件服务器做端到端调试。
+
+1. **启动 GreenMail**（首次需下载 jar，见 `.cache/`）：
+
+```bash
+java -Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap \
+  -Dgreenmail.users='bridge:pass@example.com,user:pass@example.com' \
+  -Dgreenmail.users.login=email -Dgreenmail.hostname=127.0.0.1 \
+  -jar .cache/greenmail-standalone-2.1.0.jar
+```
+
+2. **创建独立 profile**（从 shipped web 模板复制）：
+
+```bash
+dsh --profile mailtest --from-default-profile web --help
+```
+
+3. **安装插件并改配置**：
+   - `~/.dsh/profiles/mailtest/package.json` 的 `dependencies` 加
+     `"@local/dsh-mail-chat": "link:/你的仓库绝对路径"`，`dsh.profile.bundles` 追加 `@local/dsh-mail-chat`；
+   - `~/.dsh/profiles/mailtest/cordis.patch.yml` 用
+     [scripts/fixtures/mailtest-profile.patch.yml](scripts/fixtures/mailtest-profile.patch.yml) 作模板（替换绝对路径）；
+   - 本地账号配置用 [scripts/fixtures/mailcli-greenmail.example.json](scripts/fixtures/mailcli-greenmail.example.json)，
+     拷到 `.cache/mailcli-greenmail.json` 并让 `mailcliConfig` 指过去；
+   - 执行 `dsh plugin --profile mailtest install`。
+
+4. **启动并测试**：
+
+```bash
+dsh --profile mailtest --no-open --port 18765
+node scripts/live-profile-test.mjs        # 流程级：续聊/指令/模型切换/双向附件/设置 API
+node scripts/live-content-check.mjs       # 内容级：正文/线程头/页脚/引用/附件字节/截断/status
+MAIL_DUMP=1 node scripts/live-content-check.mjs   # 同时打印每封回信正文
+```
+
+5. **清理**：停掉 `dsh` 进程与 GreenMail；不再需要 profile 时可 `rm -rf ~/.dsh/profiles/mailtest`。
+   联调只写 `~/dsh-mail-test-workspace`，不影响真实邮箱与桌面端状态。
 
 ## 后续计划
 

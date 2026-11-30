@@ -530,6 +530,15 @@ assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
   const replayed = await settingsHarness.bridge.replayRecent(createdEntry.id)
   assert.equal(replayed.some(item => item.outcome === 'replayed'), true, '重放应产生 replayed 记录')
 
+  // 出站附件队列持久化：新实例加载后仍在队列里
+  await settingsHarness.bridge.queueAttachment(sid, 'report.txt')
+  await settingsHarness.bridge.saveNow()
+  {
+    const reloaded = createHarness(join(workspaceRoot, '_state', 'settings.json'))
+    await reloaded.bridge.init()
+    assert.ok(reloaded.bridge.listOutbox(sid).some(item => item.name === 'report.txt'), '出站附件队列应跨实例持久化')
+  }
+
   // 线程管理：列表 / 解绑
   const threads = settingsHarness.bridge.listThreads()
   assert.equal(threads.length, 1)
@@ -591,6 +600,17 @@ assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
     references: [confirmModel.messageId],
   })
   assert.ok(cmds.selections.some(item => item?.model === 'custom-model' && item?.provider === 'opencode-go'), '后续投递应使用线程模型')
+  // 线程级模型也应体现在回信页脚（回归：/model 后页脚曾显示全局默认模型）
+  cmds.bridge.onSessionEvent({ id: sid }, {
+    type: 'assistant/message',
+    data: { turn: 1, message: { content: [{ type: 'text', text: '用新模型的回答' }] } },
+  })
+  cmds.bridge.onSessionEvent({ id: sid }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await sleepMs(50)
+  assert.ok(
+    [...cmds.sent].some(item => String(item.text ?? '').includes('模型 opencode-go/custom-model')),
+    '回信页脚应显示线程级模型',
+  )
 
   // /stop：取消当前回合
   await cmds.bridge.onMail({

@@ -2,6 +2,35 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## [0.4.2] - 2026-11-30 — 独立 profile 真机联调
+
+### 新增
+
+- `scripts/live-profile-test.mjs`：对**运行中的独立 DSH profile**（默认 127.0.0.1:18765）+ GreenMail 发真实邮件，验证续聊、指令、模型切换、入/出站附件、设置 API、审批等；
+- `scripts/fixtures/mailcli-greenmail.example.json`：GreenMail 本地账号的 mailcli 配置模板；
+- `scripts/fixtures/mailtest-profile.patch.yml`：`mailtest` profile 的插件/模型配置模板（含 opencode-go-chat 免费模型）；
+- README 增加「本地 profile 真机联调」完整步骤。
+
+### 验证记录（真机 profile）
+
+在独立 `mailtest` profile（web 模板 + 本插件 + GreenMail + `opencode-go-chat/beam-free`，`hy4-flash-free` 已被上游废弃）上实测，并用 `scripts/live-content-check.mjs` 做**内容级**校验（正文、线程头、页脚、引用、附件字节、截断）：
+
+- 邮件 → 建会话 → 真实模型回答 → 回信（线程头/页脚/模型名正确）：✅
+- 回复回信 → 追加同一会话：✅
+- `/status`、`/model`（切到 `beam-free` 后回答页脚生效）：✅
+- 入站附件 `mail_attachment`、出站附件 `mail_attach`：✅
+- 设置 API 读写与持久化：✅
+- 重启 profile 后线程/游标持久化、续聊不新建会话：✅
+- 白名单开启后陌生发件人被忽略（无回信、无新会话）：✅
+- 审批：该 profile 未启用审批策略，未触发（属于配置差异，mock/真协议测试已覆盖 YES/NO 流程）。
+- 错误邮件：真机验证中被上游废弃模型（`hy4-flash-free` 410 ModelDeprecated）真实触发，摘要正文 + `error-*.log` 附件、自定义页脚均正确。
+- 内容级校验全部通过：精确回答、线程头/主题标记唯一、`/model` 后页脚模型跟随线程、出站附件字节、引用原文、自定义页脚占位符、长回答截断 + 全文 `.md`、`/status` 数值一致。
+
+### 修复（真机内容校验发现）
+
+- **`/model` 后回信页脚仍显示全局默认模型**：页脚改为读取线程级模型覆盖（`thread.model`）。
+- **插件重载后出站附件队列丢失**：出站附件队列（path/name/size）随 `threads.json` 持久化，重载/重启后继续随回信发出。
+
 ## [0.4.1] - 2026-11-30 — 本地端到端测试
 
 ### 新增

@@ -1,0 +1,65 @@
+# 放到 ~/.dsh/profiles/mailtest/cordis.patch.yml
+# 使用前把 /Users/<you>/repos/dsh/dsh-mail-chat 换成你的仓库绝对路径。
+# 1) 覆盖已有 llm-pi-ai 入口：只注册 opencode-go-chat 免费模型（模型/密钥与桌面端一致）
+- id: llm-pi-ai
+  config:
+    providers:
+      opencode-go-chat:
+        displayName: OpenCode Go · Chat
+        apiKeyEnv: OPENCODE_GO_API_KEY
+        api: openai-completions
+        baseURL: https://opencode.ai/inference/go/v1
+        headers:
+          x-opencode-session: 9f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d
+        models:
+          - id: hy4-flash-free
+            name: Hy4 flash Free
+            contextWindow: 1048576
+            maxTokens: 65536
+            input: [text, image]
+          - id: beam-free
+            name: Beam Free
+            contextWindow: 1048576
+            maxTokens: 131072
+            input: [text]
+# 2) 插件联调配置：GreenMail 本地账号 + 免费模型 + 独立工作区
+- id: dsh-mail-chat
+  config:
+    mailcliConfig: '/Users/<you>/repos/dsh/dsh-mail-chat/.cache/mailcli-greenmail.json'
+    pollSeconds: 2
+    startupBacklog: 0
+    useIdle: false
+    mailbox: INBOX
+    debugLog: '~/dsh-mail-test-workspace/_logs/plugin.log'
+    stateFile: '~/dsh-mail-test-workspace/_state/mail-state.json'
+    threadStateFile: '~/dsh-mail-test-workspace/_state/threads.json'
+    workspaceRoot: '~/dsh-mail-test-workspace'
+    workspaceTitle: '邮件会话(测试)'
+    useAllowlist: false
+    allowlist: ['user@example.com']
+    blocklist: []
+    subjectPrefixes: []
+    maxBodyChars: 20000
+    maxAttachmentMB: 10
+    outbound: { enabled: true, maxFiles: 5 }
+    maxReplyChars: 2000
+    reply:
+      minReplyIntervalSeconds: 0
+      footerMode: session
+      footerText: ''
+      quoteOriginal: false
+      emptyAnswerText: '（本轮没有产生文本回答）'
+    model:
+      provider: opencode-go-chat
+      model: beam-free
+      reasoningEffort: ''
+      fallbackToDefault: true
+    agent:
+      systemPromptExtra: '你是通过邮件服务的助手，回答会以邮件发出，请给出可直接阅读的最终答案。'
+    approvalMail: { enabled: true, timeoutSeconds: 120 }
+    errorMail: { enabled: true }
+    log: { level: info, maxBytes: 2097152 }
+    replyTagPrefix: dsh
+    mailTools:
+      enabled: true
+      allow: [bash, read, write, edit, glob, grep, read_image, web_search, web_fetch, present, todo_write, skill, mail_attachment, mail_attach]
