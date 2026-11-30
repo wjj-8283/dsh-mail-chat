@@ -1,8 +1,9 @@
-# dsh-mail-chat 架构设计（v1.3 · Provider 设置与邮件指令 0.4.0）
+# dsh-mail-chat 架构设计（v1.4 · 本地端到端测试 0.4.1）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
+> v1.4：GreenMail 真实协议端到端测试（`scripts/e2e-local-mail.mjs`），发布 0.4.1。
 > v1.3：Provider 设置接口（自定义 IMAP/SMTP + DSH 凭据）与邮件指令集，发布 0.4.0。
 > v1.2：设置页新增「默认工作区」（选已有工作区或手填目录/项目名），发布 0.3.1。
 > v1.1：设置页扩展（收件/回信/模型/日志/最近邮件/线程管理/统计），发布 0.3.0。
@@ -766,3 +767,38 @@ config.provider = {
 - 指令只对白名单地址生效（审批 token 也一样先过白名单）；
 - 线程级模型覆盖持久化在 `threads.json` 的 `thread.model`，`trySelectModel` 优先使用它；
 - 指令回信走普通 SMTP（有线程时沿用线程头与 `[dsh-*]` 标记），因此用户直接回复即可继续。
+
+## 25. 本地端到端测试（v0.4.1）
+
+### 25.1 为什么需要
+
+mock 测试覆盖了路由/状态机，但真实 IMAP/SMTP 的协议细节（FETCH 语义、附件 MIME、线程头、服务器 UID 行为）只能靠真协议验证。用 **GreenMail**（Java 单 jar，内存邮件服务器）在本机起一对 SMTP/IMAP：
+
+| 服务 | 地址 |
+| --- | --- |
+| SMTP | 127.0.0.1:3025 |
+| IMAP | 127.0.0.1:3143 |
+| 账号 | `bridge@example.com` / `user@example.com`（密码 `pass`，`users.login=email`） |
+
+### 25.2 覆盖范围
+
+`scripts/e2e-local-mail.mjs` 依次验证：
+
+1. Provider/Connector：收信字段、游标、附件元数据与按需下载、SMTP 发信与 `In-Reply-To`；
+2. 会话桥：邮件 → 建会话 → 注入 → 回合结束 → 真实 SMTP 回信；
+3. 回复回信 → 追加同一会话（不新建）；
+4. `/help` 不入会话；`/status`、`/model` 生效；`/new` 新建；`/stop` 触发 cancel；
+5. 出站附件（`mail_attach` → 回信带 MIME 附件）；
+6. 长回答截断 + `.md` 附件；
+7. 错误邮件：摘要正文 + `error-*.log` 附件；
+8. 邮件审批：审批邮件 → 回 `YES <token>` → allowed-once + 确认信；
+9. 线程持久化：新 Connector/Bridge 实例加载同一状态文件，回复仍追加到原会话。
+
+### 25.3 运行
+
+```bash
+npm test        # 三套 mock
+npm run e2e     # 真实协议（首次会自动下载 GreenMail jar 到 .cache/，需要 Java）
+```
+
+测试在临时目录跑，不碰真实邮箱与 `~/.dsh` 状态；GreenMail 由脚本自动启停（`--keep-server` 可保留）。

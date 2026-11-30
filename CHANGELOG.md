@@ -2,6 +2,20 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## [0.4.1] - 2026-11-30 — 本地端到端测试
+
+### 新增
+
+- `scripts/e2e-local-mail.mjs`：用 **GreenMail**（内存版 IMAP/SMTP 服务器）跑真实协议端到端测试，覆盖
+  收信/游标/附件下载、SMTP 发信与线程头、建会话与回合回信、回复追加、`/help /status /model /new /stop`、
+  出站附件、长回答截断、错误邮件（摘要+日志附件）、邮件审批（YES token）、线程持久化（新实例续聊）。
+- `package.json` 增加 `npm test`（三套 mock）与 `npm run e2e`（真实协议）；README 补充运行方式与依赖（Java + GreenMail jar，缓存于 `.cache/`，已 gitignore）。
+
+### 说明
+
+- E2E 首次运行会自动从 Maven Central 下载 GreenMail standalone jar；也可自行放置到 `.cache/greenmail-standalone-2.1.0.jar`。
+- 测试使用 127.0.0.1 的 SMTP 3025 / IMAP 3143 与两个测试账号（`bridge@example.com` / `user@example.com`），运行前会清空测试邮箱。
+
 ## [0.4.0] - 2026-11-30 — Provider 设置接口 + 邮件指令
 
 ### 新增

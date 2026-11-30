@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-mail-chat",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "把邮件变成 DSH 会话通道的 Host bundle：邮件进来自动建会话，回合结束自动回信。",
   "type": "module",
@@ -37,5 +37,9 @@
     "imapflow": "^2.12.2",
     "mailparser": "^3.15.0",
     "nodemailer": "^10.6.1"
+  },
+  "scripts": {
+    "test": "node scripts/bridge-mock-test.mjs && node scripts/connector-mock-test.mjs && node scripts/web-routes-mock-test.mjs",
+    "e2e": "node scripts/e2e-local-mail.mjs"
   }
 }

@@ -14,7 +14,7 @@
                                             └─▶ 回合结束/报错 ──▶ 回信
 ```
 
-## 状态（v0.4.0）
+## 状态（v0.4.1）
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
@@ -104,11 +104,13 @@ ls ~/.dsh/sessions/--Users-*-dsh-mail-workspace--/      # 邮件会话的持久�
 | `node scripts/bridge-mock-test.mjs` | 会话桥全链路 mock 测试（不发真实邮件） |
 | `node scripts/connector-mock-test.mjs` | Provider 驱动层测试（轮询/去重/游标持久化/转发） |
 | `node scripts/web-routes-mock-test.mjs` | 设置页 Host API 测试（越权/字段白名单/连接测试） |
+| `scripts/e2e-local-mail.mjs` | 真实协议端到端（GreenMail 内存 IMAP/SMTP）：收发/回信/附件/审批/指令/持久化 |
 | `python3 scripts/mail-smoke.py test\|inbox\|reply` | 真实邮箱 IMAP/SMTP 冒烟（零依赖） |
 | `node scripts/graph-smoke.mjs` | Outlook/Graph 备用冒烟（暂缓，留档） |
 
 ```bash
-node scripts/bridge-mock-test.mjs     # 期望输出 bridge mock test OK
+npm test                              # 三套 mock：会话桥 / Provider 驱动 / 设置 API
+npm run e2e                           # 真实 IMAP+SMTP 端到端（GreenMail，需 Java）
 python3 scripts/mail-smoke.py inbox   # 用 ~/.mailcli.json 的真实连接
 ```
 

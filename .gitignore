@@ -15,3 +15,6 @@ dist/
 
 # local npm cache (root-owned ~/.npm workaround)
 .npm-cache/
+
+# local test fixtures (greenmail jar, caches)
+.cache/
