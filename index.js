@@ -97,6 +97,10 @@ export function apply(ctx, config) {
     guardAgent(agent)
   })
 
+  // 邮件审批：prepend 抢在 GUI 转发应答者之前认领；非邮件会话交还 next()
+  ctx.on('approval/request', (request, next) => bridge.handleApprovalRequest(request, next), { prepend: true })
+  writeLog('info', '邮件审批应答者已注册（approval/request, prepend）')
+
   ctx.on('session/event', (session, event) => {
     bridge.onSessionEvent(session, event)
   })

@@ -108,10 +108,12 @@ const save = await call('POST', '/mail-chat/config', {
   pollSeconds: 9,
   startupBacklog: 2,
   model: { provider: 'p', model: 'm' },
+  approvalMail: { enabled: true, timeoutSeconds: 120 },
   evil: 'ignored',
 })
 assert.equal(save.status, 200)
-assert.deepEqual(save.json.saved.sort(), ['allowlist', 'mailTools', 'model', 'pollSeconds', 'startupBacklog', 'useAllowlist'].sort())
+assert.deepEqual(save.json.saved.sort(), ['allowlist', 'approvalMail', 'mailTools', 'model', 'pollSeconds', 'startupBacklog', 'useAllowlist'].sort())
+assert.equal(saved.at(-1).approvalMail.timeoutSeconds, 120)
 const next = saved.at(-1)
 assert.equal(next.useAllowlist, false)
 assert.deepEqual(next.allowlist, ['x@y.com', 'z@w.com'], '数组应去空白并丢弃空行')
@@ -120,6 +122,7 @@ assert.deepEqual(next.mailTools.allow, ['bash', 'read_image'])
 assert.equal(next.pollSeconds, 9)
 assert.equal(next.startupBacklog, 2)
 assert.equal(next.model.provider, 'p')
+assert.equal(next.approvalMail.enabled, true)
 assert.equal(next.evil, undefined, '未知字段应被忽略')
 
 // 4. 没有任何可识别字段 → 400

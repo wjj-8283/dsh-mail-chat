@@ -20,6 +20,10 @@ window.__ModuleLoader__.load({
         toolsLabel: '工具白名单',
         toolsDesc: '开启后邮件会话只允许调用列表里的工具；关闭则邮件会话可使用全部工具（风险更高）。',
         toolsPlaceholder: '每行一个工具名，例如 bash',
+        approvalLabel: '邮件审批',
+        approvalDesc: '需要审批的操作会回信请求 YES/NO <一次性 token>；关闭则完全交给 GUI 审批。',
+        approvalTimeoutLabel: '审批超时（秒）',
+        approvalTimeoutDesc: '超时未回复按拒绝处理，范围 30–3600。',
         behaviorTitle: '行为',
         pollLabel: '轮询间隔（秒）',
         pollDesc: 'IMAP IDLE 不可靠时的兜底轮询间隔，范围 1–300。',
@@ -63,6 +67,10 @@ window.__ModuleLoader__.load({
         toolsLabel: 'Tool allowlist',
         toolsDesc: 'When on, mail sessions may call only the listed tools. When off, every tool is available (higher risk).',
         toolsPlaceholder: 'One tool name per line, e.g. bash',
+        approvalLabel: 'Email approvals',
+        approvalDesc: 'Operations that need approval are asked by email with a one-time YES/NO token. When off, approvals stay in the GUI.',
+        approvalTimeoutLabel: 'Approval timeout (seconds)',
+        approvalTimeoutDesc: 'Unanswered requests are rejected after this delay, 30–3600.',
         behaviorTitle: 'Behavior',
         pollLabel: 'Poll interval (seconds)',
         pollDesc: 'Fallback polling when IMAP IDLE is unreliable, 1–300.',
@@ -216,6 +224,8 @@ window.__ModuleLoader__.load({
             mailToolsText: (data.settings?.mailTools?.allow ?? []).join('\n'),
             pollSeconds: Number(data.settings?.pollSeconds ?? 15),
             startupBacklog: Number(data.settings?.startupBacklog ?? 0),
+            approvalEnabled: data.settings?.approvalMail?.enabled !== false,
+            approvalTimeout: Number(data.settings?.approvalMail?.timeoutSeconds ?? 300),
             provider: data.settings?.model?.provider ?? '',
             model: data.settings?.model?.model ?? '',
           })
@@ -256,6 +266,10 @@ window.__ModuleLoader__.load({
             pollSeconds: Number(form.pollSeconds),
             startupBacklog: Number(form.startupBacklog),
             model: { provider: form.provider.trim(), model: form.model.trim() },
+            approvalMail: {
+              enabled: Boolean(form.approvalEnabled),
+              timeoutSeconds: Number(form.approvalTimeout),
+            },
           }
           await request('config', {
             method: 'POST',
@@ -363,6 +377,23 @@ window.__ModuleLoader__.load({
             disabled: disabled || !form.mailToolsEnabled,
             onChange: event => patchForm({ mailToolsText: event.target.value }),
           }),
+          h(
+            'div',
+            { className: 'mc-row' },
+            h('input', {
+              type: 'checkbox',
+              id: 'mc-approval-mail',
+              checked: Boolean(form.approvalEnabled),
+              disabled,
+              onChange: event => patchForm({ approvalEnabled: event.target.checked }),
+            }),
+            h(
+              'div',
+              { className: 'mc-row-text' },
+              h('label', { htmlFor: 'mc-approval-mail' }, t('approvalLabel')),
+              h('span', { className: 'mc-hint' }, t('approvalDesc')),
+            ),
+          ),
         ),
 
         h(
@@ -399,6 +430,20 @@ window.__ModuleLoader__.load({
                 onChange: event => patchForm({ startupBacklog: Number(event.target.value) }),
               }),
               h('span', { className: 'mc-hint' }, t('backlogDesc')),
+            ),
+            h(
+              'label',
+              { className: 'mc-field' },
+              h('span', null, t('approvalTimeoutLabel')),
+              h('input', {
+                type: 'number',
+                min: 30,
+                max: 3600,
+                value: form.approvalTimeout,
+                disabled: disabled || !form.approvalEnabled,
+                onChange: event => patchForm({ approvalTimeout: Number(event.target.value) }),
+              }),
+              h('span', { className: 'mc-hint' }, t('approvalTimeoutDesc')),
             ),
           ),
         ),

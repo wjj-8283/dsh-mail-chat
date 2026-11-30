@@ -24,6 +24,10 @@
         outbound:
           enabled: true
           maxFiles: 5
+        # 邮件审批：工具需要审批时回信请求 YES/NO <token>；非邮件会话仍走 GUI
+        approvalMail:
+          enabled: true
+          timeoutSeconds: 300
         # 实时收信：imapflow 空闲时自动 IDLE，有信立刻触发；轮询作为兜底
         useIdle: true
         # 工具白名单开关：false = 邮件会话可使用全部工具（不推荐，提示注入风险变高）

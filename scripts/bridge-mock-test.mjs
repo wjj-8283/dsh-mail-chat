@@ -370,6 +370,108 @@ assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
   assert.equal(outHarness.bridge.listOutbox(sid).length, 0, '发送成功后队列应清空')
 }
 
+// 14. 邮件审批：YES/NO、token 校验、超时、非邮件会话委托
+{
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const approvalHarness = createHarness(join(workspaceRoot, '_state', 'approval.json'), {
+    config: { approvalMail: { enabled: true, timeoutMs: 400 } },
+  })
+  await approvalHarness.bridge.init()
+  await approvalHarness.bridge.onMail({ uid: 21, from: 'owner@example.com', subject: '审批测试', text: '触发', messageId: '<ap0@x>' })
+  const sid = approvalHarness.created[0].sessionId
+
+  // 非邮件会话 → 交还 next()
+  let delegated = false
+  const delegatedResult = await approvalHarness.bridge.handleApprovalRequest(
+    { agent: { session: { id: 'session-other' } }, toolName: 'bash' },
+    async () => {
+      delegated = true
+      return 'unavailable'
+    },
+  )
+  assert.equal(delegatedResult, 'unavailable')
+  assert.equal(delegated, true, '非邮件会话应委托给下一个应答者')
+
+  // YES：批准
+  const pendingYes = approvalHarness.bridge.handleApprovalRequest(
+    { agent: { session: { id: sid } }, toolName: 'bash', reason: 'rm -rf /tmp/x', signal: new AbortController().signal },
+    async () => 'unavailable',
+  )
+  await sleep(50)
+  const notice = approvalHarness.sent.at(-1)
+  assert.ok(notice.subject.includes('需要批准：bash'), '应发出审批请求邮件')
+  assert.ok(notice.text.includes('YES '), '邮件里应包含 YES <token> 指令')
+  const tokenYes = /YES ([0-9a-f]{8})/.exec(notice.text)?.[1]
+  assert.ok(tokenYes, '能从邮件里解析出 token')
+  await approvalHarness.bridge.onMail({
+    uid: 22,
+    from: 'owner@example.com',
+    subject: notice.subject,
+    text: `YES ${tokenYes}`,
+    messageId: '<ap1@x>',
+    inReplyTo: notice.messageId,
+    references: [notice.messageId],
+  })
+  assert.equal(await pendingYes, 'allowed-once', 'YES 应解析为 allowed-once')
+  assert.ok(approvalHarness.sent.at(-1).text.includes('已批准'), '应回信确认批准')
+
+  // NO：拒绝
+  const pendingNo = approvalHarness.bridge.handleApprovalRequest(
+    { agent: { session: { id: sid } }, toolName: 'write', reason: 'overwrite file' },
+    async () => 'unavailable',
+  )
+  await sleep(50)
+  const noticeNo = approvalHarness.sent.at(-1)
+  const tokenNo = /NO\s+([0-9a-f]{8})/.exec(noticeNo.text)?.[1]
+  await approvalHarness.bridge.onMail({
+    uid: 23,
+    from: 'owner@example.com',
+    subject: noticeNo.subject,
+    text: `NO ${tokenNo}`,
+    messageId: '<ap2@x>',
+    inReplyTo: noticeNo.messageId,
+    references: [noticeNo.messageId],
+  })
+  assert.equal(await pendingNo, 'rejected', 'NO 应解析为 rejected')
+
+  // 无效 token：消费邮件但不注入会话
+  const beforeCreated = approvalHarness.created.filter(item => item.sessionId).length
+  await approvalHarness.bridge.onMail({
+    uid: 24,
+    from: 'owner@example.com',
+    subject: '随便',
+    text: 'YES deadbeef',
+    messageId: '<ap3@x>',
+  })
+  assert.equal(approvalHarness.created.filter(item => item.sessionId).length, beforeCreated, '无效 token 不应新建会话')
+  assert.ok(approvalHarness.sent.at(-1).text.includes('不存在或已过期'))
+
+  // 超时：按拒绝处理
+  const pendingTimeout = approvalHarness.bridge.handleApprovalRequest(
+    { agent: { session: { id: sid } }, toolName: 'read_image', reason: 'slow' },
+    async () => 'unavailable',
+  )
+  const timeoutOutcome = await pendingTimeout
+  assert.equal(timeoutOutcome, 'rejected', '超时应按拒绝处理')
+  assert.ok(approvalHarness.sent.at(-1).text.includes('超时'), '应回信说明超时')
+
+  // 开关关闭 → 直接委托
+  const disabledHarness = createHarness(join(workspaceRoot, '_state', 'approval-off.json'), {
+    config: { approvalMail: { enabled: false } },
+  })
+  await disabledHarness.bridge.init()
+  let delegatedOff = false
+  const off = await disabledHarness.bridge.handleApprovalRequest(
+    { agent: { session: { id: 'session-x' } } },
+    async () => {
+      delegatedOff = true
+      return 'unavailable'
+    },
+  )
+  assert.equal(off, 'unavailable')
+  assert.equal(delegatedOff, true, '开关关闭时应委托给 GUI 应答者')
+}
+
 console.log('bridge mock test OK')
 console.log('  会话:', sessionId)
 console.log('  注入消息:', followups.length)

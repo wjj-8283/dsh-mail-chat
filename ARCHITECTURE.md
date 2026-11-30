@@ -1,9 +1,10 @@
-# dsh-mail-chat 架构设计（v0.12 · Provider 抽象落地）
+# dsh-mail-chat 架构设计（v0.13 · 邮件审批）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
-> v0.12 变更：**Provider 抽象落地**——收发拆进 `providers/imap-smtp`，新增 `lib/providers.js` 注册表与 `lib/connector.js` 驱动层；旧配置自动兼容。
+> v0.13 变更：**邮件审批**——作为 `approval/request` 的 prepend 应答者，把审批请求转成邮件 `YES/NO <token>`；一次性、限时、绑定线程发件人。
+> v0.12 变更：Provider 抽象落地——收发拆进 `providers/imap-smtp`，新增 `lib/providers.js` 注册表与 `lib/connector.js` 驱动层；旧配置自动兼容。
 > v0.11 变更：出站附件——`mail_attach` 工具排队工作区文件，随下一封回信发出；长回答自动转 `.md` 附件。
 > v0.10 变更：设置界面——Client 设置页（`settings.section`）+ Host 侧 `/mail-chat/*` API（读取状态、写配置、测试连接、看日志）。
 > v0.9 变更：M2 实现——发送退避重试 + 崩溃恢复补偿；邮件会话工具白名单 guard；IMAP IDLE 实时收信。
@@ -670,3 +671,24 @@ lib/bridge.js           ← 会话桥（与 Provider 无关）
 - **能力声明**：`static capabilities = { idle, nativeReply, attachments, outboundAttachments }`；connector 按能力降级。
 - **验证**：新增 `scripts/connector-mock-test.mjs`（外部 mock Provider 走完整轮询/去重/持久化/转发），并对真实 QQ 邮箱跑通 `imap-smtp` 的 init/poll/status/testConnection。
 - **升级说明**：旧版 `_state/mail-state.json` 是 `{lastUid, processed}`；新格式为 `{cursor, processed}`。旧文件会被当作"首次启动"并跳到最新 uid，不会重复回信。
+
+## 21. 邮件审批（v0.13）
+
+### 21.1 机制
+
+`@deepseek-ai/dsh-user-approval` 把敏感操作的决定交给 `approval/request` waterfall 的应答者。
+邮件通道注册一个 **prepend** 应答者，抢在 GUI 转发应答者之前认领**邮件会话**的请求；其它会话一律 `next()` 交还 GUI。
+
+```
+工具需要审批 → approval/request (waterfall)
+   ├─ [prepend] 邮件应答者：仅邮件会话 → 发审批邮件 → 等待 YES/NO → 返回 allowed-once / rejected
+   └─ GUI 转发应答者：处理其它会话
+```
+
+- **token**：8 位 hex，一次性；绑定 session + 工具 + 线程发件人 + 过期时间（默认 300s）。
+- **回信格式**：`YES <token>` / `NO <token>`（也接受 批准/拒绝/是/否）。
+- **安全**：只接受白名单发件人；token 必须匹配且未过期；发件人必须等于线程 participant；用后立即销毁；超时/重启按拒绝处理。
+- **审计**：审批仍走 `ctx.approval.request()`，`approval/asked` / `approval/decided` 审计事件由服务记录，邮件通道只提供决定。
+- **阻塞语义**：等待审批期间该回合暂停（最长 timeout）；邮件回信确认批准/拒绝结果。
+- **开关**：`approvalMail.enabled`（设置页可改）；关闭后完全交还 GUI。
+- **限制**：未决审批只在内存中，应用重启会取消；同一线程并发多个审批各自持有独立 token。

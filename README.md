@@ -59,6 +59,8 @@ mailcli test --all
 | `maxAttachmentMB` | 入站/出站附件单文件上限 |
 | `outbound.enabled` | 是否允许 agent 用 `mail_attach` 发附件，默认 `true` |
 | `outbound.maxFiles` | 单封回信最多附件数，默认 `5` |
+| `approvalMail.enabled` | 是否启用邮件审批，默认 `true`（关闭则审批留在 GUI） |
+| `approvalMail.timeoutSeconds` | 审批等待超时，默认 `300`；超时按拒绝处理 |
 | `mailTools.enabled` | 是否启用邮件会话的工具白名单，默认 `true`；`false` 则邮件会话可用全部工具（风险更高） |
 | `mailTools.allow` | 白名单开启时允许的工具名列表 |
 
@@ -126,6 +128,6 @@ scripts/                    # 冒烟 / mock / Graph 测试脚本
 
 - 只在 DSH 桌面端运行期间收信；App 关闭时邮件在服务器排队，下次启动继续。
 - 白名单外的邮件直接忽略（不会回「未授权」）。
-- 需要审批的操作无法在邮件里批准：v1 回信提示去 GUI 处理。
+- 邮件审批等待期间该回合会阻塞（默认最长 300 秒），超时按拒绝处理；应用重启会取消所有未决审批。
 - 附件按需下载依赖邮件还在邮箱里；被清理后工具会明确报错。
 - 工作区 `~/dsh-mail-workspace` 是邮件会话的默认落点，agent 的权限应配合 `workspace-write` 使用。
