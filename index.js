@@ -113,18 +113,33 @@ export function apply(ctx, config) {
     }
   })
 
-  // 只对邮件会话暴露 mail_attachment 工具
+  // 只对邮件会话暴露 mail_attachment（入站）与 mail_attach（出站附件）
   ctx.inject(['tools'], toolCtx => {
     toolCtx.effect(() => {
+      const disposers = []
+      const when = ({ agent }) => Boolean(agent?.session?.id && bridge.isMailSession(agent.session.id))
       try {
-        const disposer = toolCtx.tools.register(bridge.toolDefinition(), {
-          when: ({ agent }) => Boolean(agent?.session?.id && bridge.isMailSession(agent.session.id)),
-        })
+        disposers.push(toolCtx.tools.register(bridge.toolDefinition(), { when }))
         writeLog('info', 'mail_attachment 工具已注册')
-        return disposer
       } catch (error) {
         writeLog('error', `mail_attachment 工具注册失败：${error instanceof Error ? error.message : String(error)}`)
-        return () => {}
+      }
+      if (config.outbound?.enabled !== false) {
+        try {
+          disposers.push(toolCtx.tools.register(bridge.attachToolDefinition(), { when }))
+          writeLog('info', 'mail_attach 工具已注册')
+        } catch (error) {
+          writeLog('error', `mail_attach 工具注册失败：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      return () => {
+        for (const dispose of disposers) {
+          try {
+            dispose()
+          } catch {
+            /* 忽略 */
+          }
+        }
       }
     })
   })

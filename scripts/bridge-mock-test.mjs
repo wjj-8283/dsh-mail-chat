@@ -331,6 +331,45 @@ assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
   assert.ok(second.subject.startsWith('Re: 主题测试'), '主题正文应保留')
 }
 
+// 13. 出站附件：排队 → 回信带附件 → 清空；越界/可执行文件被拒
+{
+  const { writeFile: writeFixture } = await import('node:fs/promises')
+  const outHarness = createHarness(join(workspaceRoot, '_state', 'outbound.json'), {
+    config: { outbound: { enabled: true, maxFiles: 3 }, maxReplyChars: 20 },
+  })
+  await outHarness.bridge.init()
+  await writeFixture(join(workspaceRoot, 'report.txt'), 'hello attachment', 'utf8')
+  await writeFixture(join(workspaceRoot, 'evil.sh'), 'rm -rf /', 'utf8')
+  await outHarness.bridge.onMail({ uid: 11, from: 'owner@example.com', subject: '出站附件测试', text: '把报告发我', messageId: '<a1@x>' })
+  const sid = outHarness.created[0].sessionId
+  const attachTool = outHarness.bridge.attachToolDefinition()
+  assert.equal(attachTool.name, 'mail_attach')
+
+  const queued = await attachTool.execute({ action: 'add', path: 'report.txt' }, { agent: { session: { id: sid } } })
+  assert.equal(queued.attached.length, 1)
+  assert.equal(queued.attached[0].name, 'report.txt')
+
+  const outside = await attachTool.execute({ action: 'add', path: '/etc/hosts' }, { agent: { session: { id: sid } } })
+  assert.ok(outside.error, '工作区外文件应被拒绝')
+  const executable = await attachTool.execute({ action: 'add', path: 'evil.sh' }, { agent: { session: { id: sid } } })
+  assert.ok(executable.error, '可执行文件应被拒绝')
+  const badSession = await attachTool.execute({ action: 'list' }, { agent: { session: { id: 'session-other' } } })
+  assert.ok(badSession.error, '非邮件会话不可用')
+
+  // 长回答：截断正文 + 全量 .md 附件
+  const longAnswer = '这是一段很长的回答。'.repeat(10)
+  outHarness.bridge.onSessionEvent({ id: sid }, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: longAnswer }] } } })
+  outHarness.bridge.onSessionEvent({ id: sid }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  const reply = outHarness.sent.at(-1)
+  const files = (reply.attachments ?? []).map(item => item.filename)
+  assert.ok(files.includes('report.txt'), '回信应带排队的报告文件')
+  assert.ok(files.some(name => /^answer-.*\.md$/.test(name)), '长回答应转成 .md 附件')
+  assert.ok(reply.text.includes('完整内容见附件'), '截断正文里应指向附件')
+  assert.equal(outHarness.bridge.listOutbox(sid).length, 0, '发送成功后队列应清空')
+}
+
 console.log('bridge mock test OK')
 console.log('  会话:', sessionId)
 console.log('  注入消息:', followups.length)

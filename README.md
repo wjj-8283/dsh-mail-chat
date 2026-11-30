@@ -56,7 +56,9 @@ mailcli test --all
 | `model` | 固定模型（不可用时回退默认） |
 | `stateFile` / `threadStateFile` | 游标与线程映射的持久化位置 |
 | `debugLog` | 文件日志位置 |
-| `maxAttachmentMB` | `mail_attachment` 单文件上限 |
+| `maxAttachmentMB` | 入站/出站附件单文件上限 |
+| `outbound.enabled` | 是否允许 agent 用 `mail_attach` 发附件，默认 `true` |
+| `outbound.maxFiles` | 单封回信最多附件数，默认 `5` |
 | `mailTools.enabled` | 是否启用邮件会话的工具白名单，默认 `true`；`false` 则邮件会话可用全部工具（风险更高） |
 | `mailTools.allow` | 白名单开启时允许的工具名列表 |
 

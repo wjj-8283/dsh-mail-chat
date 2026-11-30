@@ -1,9 +1,10 @@
-# dsh-mail-chat 架构设计（v0.10 · 设置界面）
+# dsh-mail-chat 架构设计（v0.11 · 出站附件）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
-> v0.10 变更：**设置界面**——Client 设置页（`settings.section`）+ Host 侧 `/mail-chat/*` API（读取状态、写配置、测试连接、看日志）。
+> v0.11 变更：**出站附件**——`mail_attach` 工具排队工作区文件，随下一封回信发出；长回答自动转 `.md` 附件。
+> v0.10 变更：设置界面——Client 设置页（`settings.section`）+ Host 侧 `/mail-chat/*` API（读取状态、写配置、测试连接、看日志）。
 > v0.9 变更：M2 实现——发送退避重试 + 崩溃恢复补偿；邮件会话工具白名单 guard；IMAP IDLE 实时收信。
 > v0.8 变更：M1 验收通过（真实邮箱 + 真实附件，`mail_attachment` 工具链路跑通）；补 README 与开发/测试入口。
 > v0.7 变更：M1 实现——线程映射持久化、白名单收紧、错误邮件（摘要正文 + 日志附件）、`mail_attachment` 附件工具。
@@ -642,3 +643,11 @@ settings.section 「邮件会话」  ──fetch──▶  GET  /mail-chat/state
 
 - Host 侧：`node scripts/web-routes-mock-test.mjs`（状态读取、403、字段白名单、越界夹取、连接测试、404）。
 - Client 侧：安装重启后打开设置页；若页面不出现，先看插件日志的「设置页路由已挂载」和浏览器 DevTools 的 client 模块错误。
+
+## 19. 出站附件（v0.11）
+
+- **工具**：`mail_attach(action: add|list|clear, path?)`，仅对邮件会话可见。
+- **安全**：只允许 `workspaceRoot` 内的文件（`realpath` 前缀校验，防符号链接逃逸）；拒绝可执行/脚本扩展名；单文件 ≤ `maxAttachmentMB`、单封 ≤ `outbound.maxFiles`。
+- **投递**：排队的附件在下一封回信（正常回答或错误邮件）中作为 MIME 附件发出；发送成功后清空队列，发送失败保留队列供重试/巡检复用。
+- **长回答**：正文超过 `maxReplyChars` 时截断，并把完整回答作为 `answer-<sid8>-t<turn>.md` 附件；正文里注明附件名。
+- **失败隔离**：读不到某个附件只记日志、不阻塞回信；越界路径/超限/可执行文件在工具调用时直接返回错误。

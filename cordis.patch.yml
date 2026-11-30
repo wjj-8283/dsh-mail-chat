@@ -15,6 +15,10 @@
         threadStateFile: '~/dsh-mail-workspace/_state/threads.json'
         # 附件下载上限（MB）
         maxAttachmentMB: 10
+        # 出站附件：agent 可以用 mail_attach 把工作区文件附在下一封回信里
+        outbound:
+          enabled: true
+          maxFiles: 5
         # 实时收信：imapflow 空闲时自动 IDLE，有信立刻触发；轮询作为兜底
         useIdle: true
         # 工具白名单开关：false = 邮件会话可使用全部工具（不推荐，提示注入风险变高）
