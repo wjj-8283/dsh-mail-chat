@@ -1,8 +1,9 @@
-# dsh-mail-chat 架构设计（v1.2 · 默认工作区设置 0.3.1）
+# dsh-mail-chat 架构设计（v1.3 · Provider 设置与邮件指令 0.4.0）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
+> v1.3：Provider 设置接口（自定义 IMAP/SMTP + DSH 凭据）与邮件指令集，发布 0.4.0。
 > v1.2：设置页新增「默认工作区」（选已有工作区或手填目录/项目名），发布 0.3.1。
 > v1.1：设置页扩展（收件/回信/模型/日志/最近邮件/线程管理/统计），发布 0.3.0。
 > v1.0：M0–M3 主线功能落地并真机验收，发布 0.2.0（见 CHANGELOG.md）。
@@ -719,3 +720,49 @@ lib/bridge.js           ← 会话桥（与 Provider 无关）
 - 新增行为均在桥内实现：黑名单/主题前缀在 `onMail` 入口判断；页脚/引用/最小间隔/错误邮件开关在 `finishTurn` 与 `sendReply`；统计与最近记录在路由与回合收口处累计；
 - 系统提示词通过 `agent.ctx.systemPrompt.section()` 注入，仅在邮件会话作用域生效；
 - 未做：自定义 IMAP/SMTP 地址与凭据（需要 Provider 设置接口抽象）、桌面系统通知。
+
+## 23. Provider 设置接口（v0.4.0）
+
+### 23.1 配置分层
+
+```
+config.provider = {
+  id: 'imap-smtp',
+  config: {
+    authMode: 'mailcli' | 'credentials',
+    mailcliConfig: '~/.mailcli.json',       # authMode=mailcli 时读取
+    user / from,                             # authMode=credentials
+    imap: { host, port, secure, mailbox },
+    smtp: { host, port, secure },
+    passwordRef: 'DSH_MAIL_CHAT_IMAP_PASSWORD'
+  }
+}
+```
+
+- **启动解析**：Host 在构造 connector 前，若 `authMode === 'credentials'`，从 `ctx.credentials.resolve(passwordRef)` 取授权码，注入**内存中的** provider config；没有凭据时抛明确错误，设置页仍可用。
+- **Provider 端**：`providers/imap-smtp` 的 `resolveMailConfig()` 优先使用带密码的显式账号，否则回落到 `loadMailcliConfig()`。凭据只在内存中，不落 yml、不进日志。
+- **写入**：设置页走 `POST /mail-chat/provider`，授权码通过 `ctx.credentials.set()` 写凭据存储，其余字段经 `configEditor.edit()` 写 profile patch；清空授权码用 `POST /mail-chat/provider/clear-password`。
+- **多账号扩展点**：`config.provider.config` 已按"账号级字段"组织，后续升级为 `accounts: [{ key, provider: {...} }]` 时，connector 只需按账号实例化 Provider，本契约不变。
+
+### 23.2 安全边界
+
+- 授权码只出现在 Host 内存与 DSH 凭据存储中；HTTP 接口永不返回，只报告 `passwordConfigured`；
+- 自定义账号写入前校验必填项（邮箱、IMAP/SMTP 主机），端口 1–65535；
+- 自定义账号切换靠配置重载生效，无需手动重启。
+
+## 24. 邮件指令集（v0.4.0）
+
+| 指令 | 行为 |
+| --- | --- |
+| `/help` | 返回指令列表 |
+| `/status` | 运行状态（Provider/邮箱/IMAP/游标/线程/待回信）+ 今日统计 + 当前线程与模型 |
+| `/new [第一句话]` | 忽略线程强制新建会话，回信带新会话标记 |
+| `/model provider/model` | 切换当前线程模型（写进线程记录并立即在线切换），`/model default` 恢复 |
+| `/stop` | 取消当前线程正在执行的回合 |
+
+实现要点：
+
+- 解析在 `onMail` 的白名单/黑名单之后、审批与路由之前：命中指令即回信并 `return`，不注入会话、不进入 pending；
+- 指令只对白名单地址生效（审批 token 也一样先过白名单）；
+- 线程级模型覆盖持久化在 `threads.json` 的 `thread.model`，`trySelectModel` 优先使用它；
+- 指令回信走普通 SMTP（有线程时沿用线程头与 `[dsh-*]` 标记），因此用户直接回复即可继续。

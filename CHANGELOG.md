@@ -2,6 +2,26 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## [0.4.0] - 2026-11-30 — Provider 设置接口 + 邮件指令
+
+### 新增
+
+- **Provider 设置接口**：设置页「邮箱账号 / Provider」可直接配置 IMAP/SMTP 主机、端口、SSL、发件人、收件箱文件夹与授权码；
+  - 两种模式：复用 `mailcli` 配置，或自定义 IMAP/SMTP；
+  - 授权码写入 DSH 凭据（`DSH_MAIL_CHAT_IMAP_PASSWORD`），不写进 yml、不回显、可单独清除；
+  - Provider 支持从 Host 注入的内存凭据初始化，为多账号/更多 Provider 铺路；
+  - 新增 `GET/POST /mail-chat/provider`、`POST /mail-chat/provider/clear-password`。
+- **邮件指令集**：邮件正文第一行可直接发指令，不消耗模型轮次：
+  - `/help` 帮助、`/status` 运行状态与今日统计；
+  - `/new [第一句话]` 强制开新会话、`/model provider/model` 切换当前线程模型（`/model default` 恢复）、`/stop` 停止当前回合；
+  - 未知指令回帮助；指令只对白名单地址生效。
+
+### 说明
+
+- 自定义账号若未配置授权码，插件启动会在日志里明确报错，设置页仍可打开补填；
+- 自定义账号切换后由配置重载触发重新连接，无需手动重启；
+- 指令邮件不注入会话正文，处理结果作为普通回信发出。
+
 ## [0.3.1] - 2026-11-30 — 默认工作区设置
 
 ### 新增

@@ -40,6 +40,8 @@ const config = {
 let registered
 const saved = []
 const calls = []
+const credCalls = []
+let storedSecret = undefined
 const ctx = {
   webServer: {
     register(route) {
@@ -48,6 +50,19 @@ const ctx = {
     },
   },
   get(name) {
+    if (name === 'credentials') {
+      return {
+        describe: async ref => ({ configured: Boolean(storedSecret) || ref === 'DSH_MAIL_CHAT_IMAP_PASSWORD', writable: true }),
+        set: async (ref, value) => {
+          credCalls.push(`set:${ref}`)
+          storedSecret = value
+        },
+        unset: async ref => {
+          credCalls.push(`unset:${ref}`)
+          storedSecret = undefined
+        },
+      }
+    }
     if (name === 'workspaceRegistry') {
       return { list: () => [{ id: 'ws-1', title: '项目一', path: '/tmp/project-1' }] }
     }
@@ -146,6 +161,40 @@ assert.ok(!JSON.stringify(state.json).includes('password'))
 
 // 2. 越权
 assert.equal((await call('GET', '/mail-chat/state', undefined, { 'x-dsh-mail-chat': '0' })).status, 403)
+
+// 2.9 Provider 账号设置
+const provider = await call('GET', '/mail-chat/provider')
+assert.equal(provider.status, 200)
+assert.equal(provider.json.mode, 'mailcli')
+assert.deepEqual(provider.json.providerIds, ['imap-smtp'])
+assert.equal(provider.json.passwordConfigured, true)
+
+const customSave = await call('POST', '/mail-chat/provider', {
+  mode: 'custom',
+  user: 'me@example.com',
+  from: 'me@example.com',
+  imap: { host: 'imap.example.com', port: 993, secure: true, mailbox: 'INBOX/DSH' },
+  smtp: { host: 'smtp.example.com', port: 465, secure: true },
+  password: 'app-password-123',
+})
+assert.equal(customSave.status, 200)
+assert.equal(customSave.json.passwordSaved, true)
+const providerConfig = saved.at(-1).provider
+assert.equal(providerConfig.config.authMode, 'credentials')
+assert.equal(providerConfig.config.user, 'me@example.com')
+assert.deepEqual(providerConfig.config.imap, { host: 'imap.example.com', port: 993, secure: true, mailbox: 'INBOX/DSH' })
+assert.equal(storedSecret, 'app-password-123', '授权码应写入 credentials')
+assert.ok(credCalls.includes('set:DSH_MAIL_CHAT_IMAP_PASSWORD'))
+
+const missingHost = await call('POST', '/mail-chat/provider', { mode: 'custom', user: 'me@example.com' })
+assert.equal(missingHost.status, 400, '缺主机应 400')
+
+const backToMailcli = await call('POST', '/mail-chat/provider', { mode: 'mailcli' })
+assert.equal(backToMailcli.status, 200)
+assert.equal(saved.at(-1).provider.config.authMode, 'mailcli')
+
+assert.equal((await call('POST', '/mail-chat/provider/clear-password', {})).status, 200)
+assert.ok(credCalls.includes('unset:DSH_MAIL_CHAT_IMAP_PASSWORD'))
 
 // 3. 工作区列表
 const workspaceState = await call('GET', '/mail-chat/workspaces')

@@ -7,6 +7,13 @@
         #   id: imap-smtp
         #   # module: '/abs/path/to/provider/index.js'   # 外部 Provider
         #   config: { mailcliConfig: '~/.mailcli.json', startupBacklog: 0, useIdle: true, mailbox: INBOX }
+        # 也可以在设置页「邮箱账号 / Provider」里切换为自定义账号：
+        #   config:
+        #     authMode: credentials
+        #     user: 'me@example.com'
+        #     imap: { host: imap.example.com, port: 993, secure: true, mailbox: INBOX }
+        #     smtp: { host: smtp.example.com, port: 465, secure: true }
+        #     passwordRef: DSH_MAIL_CHAT_IMAP_PASSWORD   # 授权码存 DSH 凭据，不写在这里
         # 邮箱凭据直接复用 mailcli 配置（0600），不在这里写任何密码
         mailcliConfig: '~/.mailcli.json'
         pollSeconds: 5

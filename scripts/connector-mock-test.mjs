@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MailConnector } from '../lib/connector.js'
+import ImapSmtpProvider from '../providers/imap-smtp/index.js'
 import { resolveProviderSpec } from '../lib/providers.js'
 import { setLogFile } from '../lib/log.js'
 
@@ -103,6 +104,23 @@ assert.equal(resolveProviderSpec({ provider: { id: 'mock', config: { a: 1 } } })
     onMail: async () => {},
   })
   await assert.rejects(() => broken.start(), /未知 Provider/)
+}
+
+// 6. Provider 自定义账号解析（不联网）：凭据来自 Host，mailcli 作为回退
+{
+  const provider = new ImapSmtpProvider()
+  const custom = provider.resolveMailConfig({
+    user: 'me@example.com',
+    password: 'secret',
+    from: '',
+    imap: { host: 'imap.example.com', port: 993, secure: true, mailbox: 'INBOX/DSH' },
+    smtp: { host: 'smtp.example.com', port: 465, secure: true },
+  })
+  assert.equal(custom.user, 'me@example.com')
+  assert.equal(custom.from, 'me@example.com')
+  assert.equal(custom.imap.mailbox, 'INBOX/DSH')
+  assert.equal(custom.smtp.auth.pass, 'secret')
+  assert.equal(provider.resolveMailConfig({ mailcliConfig: '~/.mailcli.json' }), undefined, '没有账号字段时应回退 mailcli')
 }
 
 console.log('connector mock test OK')

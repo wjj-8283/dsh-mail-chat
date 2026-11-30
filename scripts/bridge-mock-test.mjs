@@ -36,10 +36,12 @@ function createHarness(stateFile, options = {}) {
     get status() { return sessionState.status },
     snapshotEvents(from = 0) { return sessionState.events.slice(from) },
   }
+  const cancelled = []
   const agent = {
     session,
     followup: message => followups.push(message),
     model: { select: selection => selections.push(selection) },
+    cancel: cause => cancelled.push(cause),
   }
   const ctx = {
     logger: {},
@@ -91,7 +93,7 @@ function createHarness(stateFile, options = {}) {
     mail,
     onAgentReady: agentInstance => ready.push(String(agentInstance.session.id)),
   })
-  return { created, followups, selections, sent, session, agent, bridge, mail, ready, sessionState }
+  return { created, followups, selections, sent, session, agent, bridge, mail, ready, sessionState, cancelled }
 }
 
 const harness = createHarness(threadStateFile)
@@ -539,6 +541,73 @@ assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
   // 统计
   const stats = settingsHarness.bridge.status().stats
   assert.ok(stats.mails >= 1 && stats.replies >= 1, '应记录来信与回信统计')
+}
+
+// 16. 邮件指令：/help /status /new /model /stop
+{
+  const cmds = createHarness(join(workspaceRoot, '_state', 'commands.json'), {
+    config: { allowlist: ['*'], reply: { minReplyIntervalSeconds: 0 } },
+  })
+  await cmds.bridge.init()
+  const before = cmds.created.filter(item => item.sessionId).length
+
+  // /help：不建会话，直接回帮助
+  await cmds.bridge.onMail({ uid: 41, from: 'owner@example.com', subject: 'help', text: '/help', messageId: '<c1@x>' })
+  assert.equal(cmds.created.filter(item => item.sessionId).length, before, '/help 不应建会话')
+  assert.ok(cmds.sent.at(-1).text.includes('/status'), '帮助里应列出 /status')
+
+  // /status：包含今日统计
+  await cmds.bridge.onMail({ uid: 42, from: 'owner@example.com', subject: 'status', text: '/status', messageId: '<c2@x>' })
+  assert.ok(cmds.sent.at(-1).text.includes('今日：'), '/status 应返回统计')
+
+  // /new：强制开新会话并回 tag
+  await cmds.bridge.onMail({ uid: 43, from: 'owner@example.com', subject: 'new', text: '/new 新会话第一句', messageId: '<c3@x>' })
+  const created = cmds.created.filter(item => item.sessionId)
+  assert.equal(created.length, 1, '/new 应创建会话')
+  const sid = created[0].sessionId
+  const confirm = cmds.sent.at(-1)
+  assert.ok(confirm.text.includes('已开启新会话'), '/new 应回确认')
+
+  // /model：在线程内切换模型，后续投递使用新模型
+  await cmds.bridge.onMail({
+    uid: 44,
+    from: 'owner@example.com',
+    subject: confirm.subject,
+    text: '/model opencode-go/custom-model',
+    messageId: '<c4@x>',
+    inReplyTo: confirm.messageId,
+    references: [confirm.messageId],
+  })
+  assert.ok(cmds.sent.at(-1).text.includes('custom-model'), '/model 应回切换确认')
+  assert.equal(cmds.bridge.threads.get(sid)?.model?.model, 'custom-model')
+  const confirmModel = cmds.sent.at(-1)
+  await cmds.bridge.onMail({
+    uid: 45,
+    from: 'owner@example.com',
+    subject: confirmModel.subject,
+    text: '用新模型回答一下',
+    messageId: '<c5@x>',
+    inReplyTo: confirmModel.messageId,
+    references: [confirmModel.messageId],
+  })
+  assert.ok(cmds.selections.some(item => item?.model === 'custom-model' && item?.provider === 'opencode-go'), '后续投递应使用线程模型')
+
+  // /stop：取消当前回合
+  await cmds.bridge.onMail({
+    uid: 46,
+    from: 'owner@example.com',
+    subject: confirm.subject,
+    text: '/stop',
+    messageId: '<c6@x>',
+    inReplyTo: confirm.messageId,
+    references: [confirm.messageId],
+  })
+  assert.equal(cmds.cancelled.length, 1, '/stop 应取消一次')
+  assert.equal(cmds.cancelled[0].kind, 'user')
+
+  // 未知指令 → 帮助
+  await cmds.bridge.onMail({ uid: 47, from: 'owner@example.com', subject: 'x', text: '/whatever', messageId: '<c7@x>' })
+  assert.ok(cmds.sent.at(-1).text.includes('未知指令'), '未知指令应回帮助')
 }
 
 console.log('bridge mock test OK')

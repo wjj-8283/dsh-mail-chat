@@ -86,10 +86,43 @@ export default class ImapSmtpProvider {
       useIdle: config.useIdle !== false,
       mailbox: typeof config.mailbox === 'string' && config.mailbox ? config.mailbox : 'INBOX',
     }
-    this.mail = await loadMailcliConfig(this.options.mailcliConfig)
-    this.mailbox = this.options.mailbox
+    this.mail = this.resolveMailConfig(config) ?? (await loadMailcliConfig(this.options.mailcliConfig))
+    this.mailbox = this.mail.imap.mailbox
     await this.ensureImap()
     this.log('info', `Provider 初始化：${this.mail.user} @ ${this.mail.imap.host}（IDLE=${this.options.useIdle ? 'on' : 'off'}）`)
+  }
+
+  /**
+   * 自定义账号优先：设置了 user + imap/smtp host 且 Host 传入了解析后的 password 时，
+   * 直接用内存里的凭据；否则回落到 mailcli 配置文件。
+   */
+  resolveMailConfig(config) {
+    const imapHost = config?.imap?.host
+    const smtpHost = config?.smtp?.host
+    const user = config?.user
+    if (config?.password && user && imapHost && smtpHost) {
+      const imapSecure = config.imap.secure !== false
+      const smtpSecure = config.smtp.secure !== false
+      const from = config.from && String(config.from).trim() ? String(config.from).trim() : user
+      return {
+        file: '(provider:credentials)',
+        user,
+        from,
+        imap: {
+          host: imapHost,
+          port: Number(config.imap.port ?? 993),
+          secure: imapSecure,
+          mailbox: config.imap.mailbox || config.mailbox || 'INBOX',
+        },
+        smtp: {
+          host: smtpHost,
+          port: Number(config.smtp.port ?? (smtpSecure ? 465 : 587)),
+          secure: smtpSecure,
+          auth: { user, pass: config.password },
+        },
+      }
+    }
+    return undefined
   }
 
   async ensureImap() {

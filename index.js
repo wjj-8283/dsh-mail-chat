@@ -9,6 +9,7 @@
  */
 import { SessionBridge } from './lib/bridge.js'
 import { MailConnector } from './lib/connector.js'
+import { resolveProviderSpec } from './lib/providers.js'
 import { configureLog, setLogFile, writeLog } from './lib/log.js'
 import { mountSettingsRoutes } from './lib/web.js'
 
@@ -62,6 +63,7 @@ export function apply(ctx, config) {
     // 延迟绑定：MailClient 在异步初始化后才有
     mail: createMailAdapter(() => mailClient),
     onAgentReady: agent => prepareAgent(agent),
+    runtimeStatus: () => (mailClient ? mailClient.status() : {}),
   })
 
   // 邮件会话的工具白名单：模型可以看见/调用全局工具，但 guard 在真正执行前拦截
@@ -197,9 +199,27 @@ export function apply(ctx, config) {
   void (async () => {
     try {
       await bridge.init()
+      let effectiveConfig = config
+      const spec = resolveProviderSpec(config)
+      if (spec.config?.authMode === 'credentials') {
+        const credentials = ctx.get('credentials')
+        const refName = String(spec.config.passwordRef ?? 'DSH_MAIL_CHAT_IMAP_PASSWORD')
+        const hit = await credentials?.resolve?.(refName)
+        if (!hit?.value) {
+          throw new Error(`未找到授权码凭据 ${refName}；请在设置 → 邮件会话 → 邮箱账号里填写授权码`)
+        }
+        effectiveConfig = {
+          ...config,
+          provider: {
+            ...(config.provider && typeof config.provider === 'object' ? config.provider : { id: spec.id }),
+            config: { ...spec.config, password: hit.value },
+          },
+        }
+        writeLog('info', `已从 DSH 凭据读取邮箱授权码（${refName}）`)
+      }
       mailClient = new MailConnector({
         config: {
-          ...config,
+          ...effectiveConfig,
           stateFile: config.stateFile ?? '~/dsh-mail-workspace/_state/mail-state.json',
           maxAttachmentMB: config.maxAttachmentMB ?? 10,
         },

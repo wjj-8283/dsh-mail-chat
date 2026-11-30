@@ -27,6 +27,27 @@ window.__ModuleLoader__.load({
         resetCursor: '重置收信游标',
         resetCursorDesc: '清空游标与去重表，下次按启动补处理重新扫描（排障用）。',
         resetDone: '游标已重置',
+        accountTitle: '邮箱账号 / Provider',
+        accountModeLabel: '账号来源',
+        accountModeMailcli: '复用 mailcli 配置（~/.mailcli.json）',
+        accountModeCustom: '自定义 IMAP/SMTP',
+        accountUserLabel: '邮箱地址',
+        accountFromLabel: '发件人地址（可选）',
+        accountImapHost: 'IMAP 主机',
+        accountImapPort: '端口',
+        accountSmtpHost: 'SMTP 主机',
+        accountSmtpPort: '端口',
+        accountSecure: 'SSL/TLS',
+        accountMailbox: '收件箱文件夹',
+        accountPasswordLabel: '授权码 / 应用密码',
+        accountPasswordHint: '只写入 DSH 凭据，保存后不再回显；留空表示保持不变。',
+        accountPasswordConfigured: '授权码已配置',
+        accountPasswordMissing: '授权码未配置',
+        accountSave: '保存账号设置',
+        accountSaved: '账号设置已保存，插件正在重载（若授权码有变会重新连接）',
+        accountClearPassword: '清除授权码',
+        accountCleared: '授权码已清除',
+        accountSaveFailed: '保存账号设置失败',
         workspaceTitle: '默认工作区',
         workspaceDesc: '邮件会话的工作目录与侧栏项目名，只影响之后新建的会话。',
         workspaceExisting: '选择已有工作区',
@@ -127,6 +148,7 @@ window.__ModuleLoader__.load({
         outcomeAppended: '追加会话',
         outcomeReplayed: '重新处理',
         outcomeApproval: '审批',
+        outcomeCommand: '指令',
         outcomeWhitelist: '白名单拦截',
         outcomeBlocklisted: '黑名单',
         outcomePrefix: '前缀不匹配',
@@ -152,6 +174,27 @@ window.__ModuleLoader__.load({
         resetCursor: 'Reset receive cursor',
         resetCursorDesc: 'Clears the cursor and dedupe table; the next poll re-initializes from the startup backlog.',
         resetDone: 'Cursor reset',
+        accountTitle: 'Mailbox account / Provider',
+        accountModeLabel: 'Credential source',
+        accountModeMailcli: 'Reuse mailcli config (~/.mailcli.json)',
+        accountModeCustom: 'Custom IMAP/SMTP',
+        accountUserLabel: 'Mailbox address',
+        accountFromLabel: 'From address (optional)',
+        accountImapHost: 'IMAP host',
+        accountImapPort: 'Port',
+        accountSmtpHost: 'SMTP host',
+        accountSmtpPort: 'Port',
+        accountSecure: 'SSL/TLS',
+        accountMailbox: 'Inbox folder',
+        accountPasswordLabel: 'Auth code / app password',
+        accountPasswordHint: 'Stored in DSH credentials only; never echoed back. Leave empty to keep the current one.',
+        accountPasswordConfigured: 'Auth code configured',
+        accountPasswordMissing: 'Auth code missing',
+        accountSave: 'Save account',
+        accountSaved: 'Account saved; the plugin is reloading (it reconnects when credentials change)',
+        accountClearPassword: 'Clear auth code',
+        accountCleared: 'Auth code cleared',
+        accountSaveFailed: 'Saving account failed',
         workspaceTitle: 'Default workspace',
         workspaceDesc: 'Working directory and sidebar project for mail sessions; applies to sessions created afterwards.',
         workspaceExisting: 'Choose an existing workspace',
@@ -252,6 +295,7 @@ window.__ModuleLoader__.load({
         outcomeAppended: 'Appended',
         outcomeReplayed: 'Replayed',
         outcomeApproval: 'Approval',
+        outcomeCommand: 'Command',
         outcomeWhitelist: 'Not allowlisted',
         outcomeBlocklisted: 'Blocklisted',
         outcomePrefix: 'Prefix mismatch',
@@ -418,21 +462,40 @@ window.__ModuleLoader__.load({
       const [recent, setRecent] = useState([])
       const [threads, setThreads] = useState([])
       const [workspaces, setWorkspaces] = useState([])
+      const [providerInfo, setProviderInfo] = useState(undefined)
+      const [accountForm, setAccountForm] = useState(undefined)
 
       const load = useCallback(async () => {
         setLoading(true)
         setLoadError('')
         try {
-          const [data, recentData, threadsData, workspaceData] = await Promise.all([
+          const [data, recentData, threadsData, workspaceData, providerData] = await Promise.all([
             request('state'),
             request('recent').catch(() => ({ recent: [] })),
             request('threads').catch(() => ({ threads: [] })),
             request('workspaces').catch(() => ({ workspaces: [] })),
+            request('provider').catch(() => undefined),
           ])
           setState(data)
           setRecent(recentData.recent ?? [])
           setThreads(threadsData.threads ?? [])
           setWorkspaces(workspaceData.workspaces ?? [])
+          if (providerData) {
+            setProviderInfo(providerData)
+            setAccountForm({
+              mode: providerData.mode ?? 'mailcli',
+              user: providerData.user ?? '',
+              from: providerData.from ?? '',
+              imapHost: providerData.imap?.host ?? '',
+              imapPort: Number(providerData.imap?.port ?? 993),
+              imapSecure: providerData.imap?.secure !== false,
+              mailbox: providerData.imap?.mailbox ?? 'INBOX',
+              smtpHost: providerData.smtp?.host ?? '',
+              smtpPort: Number(providerData.smtp?.port ?? 465),
+              smtpSecure: providerData.smtp?.secure !== false,
+              password: '',
+            })
+          }
           const s = data.settings ?? {}
           setForm({
             useAllowlist: s.useAllowlist !== false,
@@ -561,6 +624,57 @@ window.__ModuleLoader__.load({
         [load],
       )
 
+      const patchAccount = useCallback(patch => setAccountForm(current => ({ ...current, ...patch })), [])
+
+      const saveAccount = useCallback(async () => {
+        if (!accountForm) return
+        setBusy('account')
+        setNotice(undefined)
+        try {
+          await request('provider', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              mode: accountForm.mode,
+              user: accountForm.user,
+              from: accountForm.from,
+              imap: {
+                host: accountForm.imapHost,
+                port: accountForm.imapPort,
+                secure: accountForm.imapSecure,
+                mailbox: accountForm.mailbox,
+              },
+              smtp: { host: accountForm.smtpHost, port: accountForm.smtpPort, secure: accountForm.smtpSecure },
+              ...(accountForm.password ? { password: accountForm.password } : {}),
+            }),
+          })
+          setNotice({ kind: 'ok', text: t('accountSaved') })
+          setTimeout(() => void load(), 1500)
+        } catch (error) {
+          setNotice({ kind: 'error', text: `${t('accountSaveFailed')}：${error instanceof Error ? error.message : String(error)}` })
+        } finally {
+          setBusy('')
+        }
+      }, [accountForm, load, t])
+
+      const clearPassword = useCallback(async () => {
+        setBusy('account')
+        setNotice(undefined)
+        try {
+          await request('provider/clear-password', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{}',
+          })
+          setNotice({ kind: 'ok', text: t('accountCleared') })
+          setTimeout(() => void load(), 800)
+        } catch (error) {
+          setNotice({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
+        } finally {
+          setBusy('')
+        }
+      }, [load, t])
+
       const loadLog = useCallback(async () => {
         try {
           setLogTail((await request('log')).tail ?? '')
@@ -576,6 +690,7 @@ window.__ModuleLoader__.load({
             appended: t('outcomeAppended'),
             replayed: t('outcomeReplayed'),
             approval: t('outcomeApproval'),
+            command: t('outcomeCommand'),
             'whitelist-blocked': t('outcomeWhitelist'),
             blocklisted: t('outcomeBlocklisted'),
             'prefix-skipped': t('outcomePrefix'),
@@ -715,6 +830,79 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
+
+        // ---------------- 邮箱账号 / Provider
+        accountForm
+          ? h(
+              Card,
+              { title: t('accountTitle') },
+              h(Field, { label: t('accountModeLabel') },
+                h(
+                  'select',
+                  { value: accountForm.mode, disabled, onChange: event => patchAccount({ mode: event.target.value }) },
+                  h('option', { value: 'mailcli' }, t('accountModeMailcli')),
+                  h('option', { value: 'custom' }, t('accountModeCustom')),
+                ),
+              ),
+              accountForm.mode === 'custom'
+                ? h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'div',
+                      { className: 'mc-grid' },
+                      h(Field, { label: t('accountUserLabel') },
+                        h('input', { type: 'text', value: accountForm.user, disabled, onChange: event => patchAccount({ user: event.target.value }) }),
+                      ),
+                      h(Field, { label: t('accountFromLabel') },
+                        h('input', { type: 'text', value: accountForm.from, disabled, onChange: event => patchAccount({ from: event.target.value }) }),
+                      ),
+                      h(Field, { label: t('accountImapHost') },
+                        h('input', { type: 'text', value: accountForm.imapHost, disabled, onChange: event => patchAccount({ imapHost: event.target.value }) }),
+                      ),
+                      h(Field, { label: t('accountImapPort') },
+                        h('input', { type: 'number', min: 1, max: 65535, value: accountForm.imapPort, disabled, onChange: event => patchAccount({ imapPort: Number(event.target.value) }) }),
+                      ),
+                      h(Field, { label: t('accountSmtpHost') },
+                        h('input', { type: 'text', value: accountForm.smtpHost, disabled, onChange: event => patchAccount({ smtpHost: event.target.value }) }),
+                      ),
+                      h(Field, { label: t('accountSmtpPort') },
+                        h('input', { type: 'number', min: 1, max: 65535, value: accountForm.smtpPort, disabled, onChange: event => patchAccount({ smtpPort: Number(event.target.value) }) }),
+                      ),
+                      h(Field, { label: t('accountMailbox') },
+                        h('input', { type: 'text', value: accountForm.mailbox, disabled, onChange: event => patchAccount({ mailbox: event.target.value }) }),
+                      ),
+                    ),
+                    h(
+                      'div',
+                      { className: 'mc-row' },
+                      h('input', { type: 'checkbox', id: 'mc-imap-secure', checked: accountForm.imapSecure, disabled, onChange: event => patchAccount({ imapSecure: event.target.checked }) }),
+                      h('label', { htmlFor: 'mc-imap-secure' }, `IMAP ${t('accountSecure')}`),
+                      h('input', { type: 'checkbox', id: 'mc-smtp-secure', checked: accountForm.smtpSecure, disabled, onChange: event => patchAccount({ smtpSecure: event.target.checked }) }),
+                      h('label', { htmlFor: 'mc-smtp-secure' }, `SMTP ${t('accountSecure')}`),
+                    ),
+                    h(Field, { label: t('accountPasswordLabel'), desc: t('accountPasswordHint') },
+                      h('input', {
+                        type: 'password',
+                        value: accountForm.password,
+                        disabled,
+                        placeholder: providerInfo?.passwordConfigured ? t('accountPasswordConfigured') : t('accountPasswordMissing'),
+                        onChange: event => patchAccount({ password: event.target.value }),
+                      }),
+                    ),
+                  )
+                : h('p', { className: 'mc-hint' }, providerInfo?.mailcliConfig ?? '~/.mailcli.json'),
+              h(
+                'div',
+                { className: 'mc-actions' },
+                h('button', { type: 'button', className: 'primary', disabled, onClick: () => void saveAccount() }, busy === 'account' ? t('saving') : t('accountSave')),
+                accountForm.mode === 'custom'
+                  ? h('button', { type: 'button', disabled: busy !== '', onClick: () => void clearPassword() }, t('accountClearPassword'))
+                  : null,
+                h('span', { className: 'mc-hint' }, providerInfo?.passwordConfigured ? t('accountPasswordConfigured') : t('accountPasswordMissing')),
+              ),
+            )
+          : null,
 
         // ---------------- 工具与附件
         h(
