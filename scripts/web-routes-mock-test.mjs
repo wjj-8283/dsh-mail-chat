@@ -48,6 +48,9 @@ const ctx = {
     },
   },
   get(name) {
+    if (name === 'workspaceRegistry') {
+      return { list: () => [{ id: 'ws-1', title: '项目一', path: '/tmp/project-1' }] }
+    }
     if (name === 'configEditor') {
       return {
         async edit(entry, change) {
@@ -144,11 +147,25 @@ assert.ok(!JSON.stringify(state.json).includes('password'))
 // 2. 越权
 assert.equal((await call('GET', '/mail-chat/state', undefined, { 'x-dsh-mail-chat': '0' })).status, 403)
 
-// 3. 最近邮件 / 线程
+// 3. 工作区列表
+const workspaceState = await call('GET', '/mail-chat/workspaces')
+assert.equal(workspaceState.status, 200)
+assert.equal(workspaceState.json.workspaces[0].path, '/tmp/project-1')
+assert.equal(workspaceState.json.current, '~/dsh-mail-workspace')
+
+// 3.1 工作区保存与非法路径校验
+assert.equal((await call('POST', '/mail-chat/config', { workspaceRoot: '/tmp/new-root', workspaceTitle: '新项目' })).status, 200)
+assert.equal(saved.at(-1).workspaceRoot, '/tmp/new-root')
+assert.equal(saved.at(-1).workspaceTitle, '新项目')
+const badWorkspace = await call('POST', '/mail-chat/config', { workspaceRoot: 'relative/path' })
+assert.equal(badWorkspace.status, 400, '相对路径应被拒绝')
+assert.ok(String(badWorkspace.json.error).includes('绝对路径'))
+
+// 4. 最近邮件 / 线程
 assert.equal((await call('GET', '/mail-chat/recent')).json.recent[0].id, 'm1')
 assert.equal((await call('GET', '/mail-chat/threads')).json.threads[0].sessionId, 'session-1')
 
-// 4. 保存配置：嵌套字段合并 + 未知字段丢弃 + 越界夹取
+// 5. 保存配置：嵌套字段合并 + 未知字段丢弃 + 越界夹取
 const save = await call('POST', '/mail-chat/config', {
   useAllowlist: false,
   blocklist: [' a@b.com ', ''],
@@ -187,11 +204,11 @@ assert.equal(next.log.maxBytes, 10_240, 'log.maxBytes 应被夹到下限')
 assert.equal(next.approvalMail.timeoutSeconds, 3600, '审批超时应被夹到上限')
 assert.equal(next.outbound.maxFiles, 20, '附件数应被夹到上限')
 
-// 5. sanitizeSettings 单独校验
+// 6. sanitizeSettings 单独校验
 assert.deepEqual(sanitizeSettings({ random: 1 }), {})
 assert.equal(sanitizeSettings({ reply: { footerMode: 'nope' } }).reply, undefined)
 
-// 6. 操作类路由
+// 7. 操作类路由
 assert.equal((await call('POST', '/mail-chat/check', {})).status, 200)
 assert.equal((await call('POST', '/mail-chat/reset-cursor', {})).status, 200)
 assert.equal((await call('POST', '/mail-chat/test', {})).json.result.maxUid, 44)
@@ -201,7 +218,7 @@ assert.equal((await call('POST', '/mail-chat/threads', { action: 'archive', sess
 assert.equal((await call('POST', '/mail-chat/threads', { action: 'nope', sessionId: 'x' })).status, 400)
 assert.deepEqual(calls, ['forceCheck', 'resetCursor', 'replay:m1', 'unbind:session-1', 'archive:session-1'])
 
-// 7. 未知路由
+// 8. 未知路由
 assert.equal((await call('GET', '/mail-chat/nope')).status, 404)
 
 console.log('web routes mock test OK')

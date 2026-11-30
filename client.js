@@ -27,6 +27,14 @@ window.__ModuleLoader__.load({
         resetCursor: '重置收信游标',
         resetCursorDesc: '清空游标与去重表，下次按启动补处理重新扫描（排障用）。',
         resetDone: '游标已重置',
+        workspaceTitle: '默认工作区',
+        workspaceDesc: '邮件会话的工作目录与侧栏项目名，只影响之后新建的会话。',
+        workspaceExisting: '选择已有工作区',
+        workspaceCustom: '自定义目录…',
+        workspaceRootLabel: '工作区目录',
+        workspaceRootDesc: '绝对路径或以 ~ 开头；首次使用会自动注册为侧栏项目。',
+        workspaceProjectLabel: '侧栏项目名',
+        workspaceProjectDesc: '新建会话时若目录未注册，用这个名字创建项目。',
         securityTitle: '收件与白名单',
         allowlistLabel: '发件人白名单',
         allowlistDesc: '开启后只接受下面的地址；关闭则接受所有发件人。',
@@ -144,6 +152,14 @@ window.__ModuleLoader__.load({
         resetCursor: 'Reset receive cursor',
         resetCursorDesc: 'Clears the cursor and dedupe table; the next poll re-initializes from the startup backlog.',
         resetDone: 'Cursor reset',
+        workspaceTitle: 'Default workspace',
+        workspaceDesc: 'Working directory and sidebar project for mail sessions; applies to sessions created afterwards.',
+        workspaceExisting: 'Choose an existing workspace',
+        workspaceCustom: 'Custom directory…',
+        workspaceRootLabel: 'Workspace directory',
+        workspaceRootDesc: 'Absolute path or starts with ~; it is registered as a sidebar project on first use.',
+        workspaceProjectLabel: 'Sidebar project title',
+        workspaceProjectDesc: 'Used when a new session creates the project for a directory that is not registered yet.',
         securityTitle: 'Receiving & allowlist',
         allowlistLabel: 'Sender allowlist',
         allowlistDesc: 'When on, only listed senders are accepted. When off, every sender is accepted.',
@@ -401,19 +417,22 @@ window.__ModuleLoader__.load({
       const [logTail, setLogTail] = useState('')
       const [recent, setRecent] = useState([])
       const [threads, setThreads] = useState([])
+      const [workspaces, setWorkspaces] = useState([])
 
       const load = useCallback(async () => {
         setLoading(true)
         setLoadError('')
         try {
-          const [data, recentData, threadsData] = await Promise.all([
+          const [data, recentData, threadsData, workspaceData] = await Promise.all([
             request('state'),
             request('recent').catch(() => ({ recent: [] })),
             request('threads').catch(() => ({ threads: [] })),
+            request('workspaces').catch(() => ({ workspaces: [] })),
           ])
           setState(data)
           setRecent(recentData.recent ?? [])
           setThreads(threadsData.threads ?? [])
+          setWorkspaces(workspaceData.workspaces ?? [])
           const s = data.settings ?? {}
           setForm({
             useAllowlist: s.useAllowlist !== false,
@@ -446,6 +465,9 @@ window.__ModuleLoader__.load({
             errorMailEnabled: s.errorMail?.enabled !== false,
             logLevel: s.log?.level ?? 'info',
             logBytes: Number(s.log?.maxBytes ?? 2 * 1024 * 1024),
+            workspaceRoot: s.workspaceRoot ?? '~/dsh-mail-workspace',
+            workspaceProject: s.workspaceTitle ?? '邮件会话',
+            workspacePick: '',
           })
         } catch (error) {
           setLoadError(error instanceof Error ? error.message : String(error))
@@ -503,6 +525,8 @@ window.__ModuleLoader__.load({
               agent: { systemPromptExtra: form.systemPromptExtra },
               errorMail: { enabled: form.errorMailEnabled },
               log: { level: form.logLevel, maxBytes: form.logBytes },
+              workspaceRoot: form.workspaceRoot,
+              workspaceTitle: form.workspaceProject,
             }),
           })
           setNotice({ kind: 'ok', text: t('saved') })
@@ -650,6 +674,45 @@ window.__ModuleLoader__.load({
             { className: 'mc-actions' },
             h('button', { type: 'button', disabled: busy !== '', onClick: () => void runAction('reset', 'reset-cursor', {}, t('resetDone')) }, t('resetCursor')),
             h('span', { className: 'mc-hint' }, t('resetCursorDesc')),
+          ),
+        ),
+
+        // ---------------- 默认工作区
+        h(
+          Card,
+          { title: t('workspaceTitle') },
+          h('p', { className: 'mc-hint' }, t('workspaceDesc')),
+          h(
+            'div',
+            { className: 'mc-actions' },
+            h(
+              'select',
+              {
+                value: form.workspacePick,
+                disabled,
+                onChange: event => {
+                  const picked = event.target.value
+                  const workspace = workspaces.find(item => item.id === picked)
+                  patchForm({
+                    workspacePick: picked,
+                    ...(workspace ? { workspaceRoot: workspace.path, workspaceProject: workspace.title || form.workspaceProject } : {}),
+                  })
+                },
+              },
+              h('option', { value: '' }, t('workspaceExisting')),
+              workspaces.map(workspace => h('option', { key: workspace.id, value: workspace.id }, `${workspace.title} · ${workspace.path}`)),
+              h('option', { value: '__custom__' }, t('workspaceCustom')),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'mc-grid' },
+            h(Field, { label: t('workspaceRootLabel'), desc: t('workspaceRootDesc') },
+              h('input', { type: 'text', value: form.workspaceRoot, disabled, onChange: event => patchForm({ workspaceRoot: event.target.value }) }),
+            ),
+            h(Field, { label: t('workspaceProjectLabel'), desc: t('workspaceProjectDesc') },
+              h('input', { type: 'text', value: form.workspaceProject, disabled, onChange: event => patchForm({ workspaceProject: event.target.value }) }),
+            ),
           ),
         ),
 
