@@ -302,6 +302,35 @@ try {
 }
 assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
 
+// 12. 来回通信时主题里的 [dsh-xxxx] 标记不应累加
+{
+  const tagHarness = createHarness(join(workspaceRoot, '_state', 'tags.json'))
+  await tagHarness.bridge.init()
+  await tagHarness.bridge.onMail({ uid: 1, from: 'owner@example.com', subject: '主题测试', text: '第一封', messageId: '<t1@x>' })
+  const sid = tagHarness.created[0].sessionId
+  tagHarness.bridge.onSessionEvent({ id: sid }, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '回答一' }] } } })
+  tagHarness.bridge.onSessionEvent({ id: sid }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  const first = tagHarness.sent[0]
+  assert.equal((first.subject.match(/\[dsh-/g) ?? []).length, 1, '第一封回信应只有一个标记')
+
+  await tagHarness.bridge.onMail({
+    uid: 2,
+    from: 'owner@example.com',
+    subject: first.subject,
+    text: '继续问',
+    messageId: '<t2@x>',
+    inReplyTo: first.messageId,
+    references: [first.messageId],
+  })
+  tagHarness.bridge.onSessionEvent({ id: sid }, { type: 'assistant/message', data: { turn: 2, message: { content: [{ type: 'text', text: '回答二' }] } } })
+  tagHarness.bridge.onSessionEvent({ id: sid }, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  const second = tagHarness.sent[1]
+  assert.equal((second.subject.match(/\[dsh-/g) ?? []).length, 1, '第二封回信不应累加标记')
+  assert.ok(second.subject.startsWith('Re: 主题测试'), '主题正文应保留')
+}
+
 console.log('bridge mock test OK')
 console.log('  会话:', sessionId)
 console.log('  注入消息:', followups.length)
