@@ -1,9 +1,10 @@
-# dsh-mail-chat 架构设计（v0.13 · 邮件审批）
+# dsh-mail-chat 架构设计（v1.0 · 首个可用版本 0.2.0）
 
 > 一句话：把「邮件」变成 DSH 的会话通道。白名单发件人的邮件进来 → 投递进一个 DSH 会话；在邮件客户端里回复 → 追加到同一会话；回合结束 → 自动回信；报错 → 正文摘要 + 日志附件。
 > 会话仍出现在 DSH 桌面端侧栏，可随时打开继续聊。
 >
-> v0.13 变更：**邮件审批**——作为 `approval/request` 的 prepend 应答者，把审批请求转成邮件 `YES/NO <token>`；一次性、限时、绑定线程发件人。
+> v1.0：M0–M3 主线功能落地并真机验收，发布 0.2.0（见 CHANGELOG.md）。
+> v0.13 变更：邮件审批——作为 `approval/request` 的 prepend 应答者，把审批请求转成邮件 `YES/NO <token>`；一次性、限时、绑定线程发件人。
 > v0.12 变更：Provider 抽象落地——收发拆进 `providers/imap-smtp`，新增 `lib/providers.js` 注册表与 `lib/connector.js` 驱动层；旧配置自动兼容。
 > v0.11 变更：出站附件——`mail_attach` 工具排队工作区文件，随下一封回信发出；长回答自动转 `.md` 附件。
 > v0.10 变更：设置界面——Client 设置页（`settings.section`）+ Host 侧 `/mail-chat/*` API（读取状态、写配置、测试连接、看日志）。
@@ -542,7 +543,7 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 | **M0 冒烟（1 天）** | ① 确认 `~/.mailcli.json` 指向专用 QQ 邮箱且 IMAP/SMTP 已开启（已用冒烟脚本实测通过）② 用 `scripts/mail-smoke.py`（零依赖、不依赖 DSH）验证：登录 → 读信 → 带 `In-Reply-To`/`References` 回信（带附件）→ 发送，并确认邮件客户端里同串 ③ 最小 bundle 打通「收一封 → 建会话 → `turn/end` → 回一封信」④ 验证 `opencode-go/deepseek-v4.1-flash` 可 `model.select` ⑤ 验证本地 link 安装的 bundle 能带 npm 依赖 ⑥ 验证 `create`+`attachSession` 后会话出现在侧栏 | IMAP/SMTP 链路全绿且回信同串；会话在侧栏可见；模型与依赖风险排除 |
 | **M1 MVP（2–3 天）** | Provider 抽象层 + `imap-smtp`（QQ）；白名单触发、线程路由、去重游标、重启恢复、错误邮件（摘要+日志附件）、`mail_attachment`、YAML 全配置 | 来回 3 封不串不重；报错收到带日志附件的信；重启继续可用；附件按需拉到工作区 |
 | **M2 健壮（2 天）** | Provider 契约一致性测试 + mock Provider（不发真实邮件也能跑全链路）；IMAP IDLE（可选）、游标失效重建、PendingReply 补偿、退避、限流、防环、`mail` preset 收紧 | 断网/杀进程/重复投递不丢不重；换 Provider 不改核心；mock 下全链路可回归 |
-| **M3 体验（按需）** | 邮件 yes/no 审批（一次性 token+过期+重放防护）、出站附件 `mail_attach`、HTML 回信、更多 Provider（163/自建域名，每个只需一个 Provider 模块）、按需启用 `outlook-graph`（Outlook 账号需 OAuth2/租户，调研已留档） | 邮件里能批准一次危险操作；能回带附件的信；新增邮箱类型不动核心 |
+| **M3 体验（已实现）** | 邮件 yes/no 审批、出站附件 `mail_attach`、Provider 抽象落地（`providers/imap-smtp` + registry）；HTML 回信、多账号、更多 Provider 暂缓 | 审批闭环、回信可带附件、换邮箱不改核心 |
 
 ---
 
