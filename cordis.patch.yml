@@ -32,6 +32,7 @@
         workspaceTitle: '邮件会话'
         # 发件人白名单开关：false = 接受所有发件人（仅建议专用邮箱测试用）
         useAllowlist: true
+        # 改成你自己的发件地址（支持多个）；这个值只作为模板，真实地址不要提交进仓库
         allowlist: ['you@example.com']
         # 黑名单：即使命中白名单也忽略
         blocklist: []

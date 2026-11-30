@@ -598,7 +598,7 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 | --- | --- | --- |
 | 线程映射持久化 | ✅ 已实现 | `_state/threads.json` 存 Message-ID → sessionId 与每个会话的 lastInbound；重启后回复仍能追加 |
 | 游标/去重持久化 | ✅ 已实现 | `_state/mail-state.json` 存 lastUid + 已处理 Message-ID，重启不重复处理/回信 |
-| 白名单收紧 | ✅ 已配置 | 从实际来信识别出 `you@example.com`，其余地址忽略 |
+| 白名单收紧 | ✅ 已配置 | 从实际来信识别出发件地址并写入白名单，其余地址忽略 |
 | 错误邮件 | ✅ 已实现（mock 验证） | `reason=error/max-tokens` → 正文摘要 + `error-<sid8>-t<turn>.log` 附件（含完整错误与最近工具调用，单条截断 4KB） |
 | `mail_attachment` 工具 | ✅ 已实现（mock 验证） | 仅邮件会话可见；`list` 返回清单，`download` 按 UID 从 IMAP 拉取并写入 `_attachments/<sid8>/`，10MB 上限、拒收可执行类型 |
 | 真实附件链路 | ✅ 已验收 | 曾因 index.js 漏把 `downloadAttachment` 接进桥的 mail 适配器，导致工具报「当前邮件 Provider 不支持下载附件」；已修并加回归测试 |
