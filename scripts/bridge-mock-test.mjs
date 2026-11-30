@@ -13,7 +13,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionBridge } from '../lib/bridge.js'
-import { createMailAdapter, shouldGuardMailTools } from '../index.js'
+import { createMailAdapter, DEFAULT_MAIL_TOOLS, shouldGuardMailTools } from '../index.js'
 import { setLogFile } from '../lib/log.js'
 
 const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-mail-chat-test-'))
@@ -278,6 +278,10 @@ assert.ok(harness.ready.length >= 1, '新建/续聊会话应触发 onAgentReady'
   assert.ok(after.sent[0].text.includes('DSH 关闭被中断'), '应说明是关闭导致的中断')
   assert.equal(after.bridge.pending.size, 0, '补发后应清理 pending')
 }
+
+// 10.4 我们自己注册的两个邮件工具必须在默认白名单里（漏一个 guard 就会拦掉）
+assert.ok(DEFAULT_MAIL_TOOLS.includes('mail_attachment'), '默认白名单应包含 mail_attachment')
+assert.ok(DEFAULT_MAIL_TOOLS.includes('mail_attach'), '默认白名单应包含 mail_attach')
 
 // 10.5 工具白名单开关
 assert.equal(shouldGuardMailTools({}), true, '默认应开启工具白名单')

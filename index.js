@@ -17,10 +17,11 @@ export function shouldGuardMailTools(config) {
   return config?.mailTools?.enabled !== false
 }
 
-/** 邮件会话默认允许的工具：只保留文件/搜索/只读类能力 + 我们自己的附件工具。 */
-const DEFAULT_MAIL_TOOLS = [
+/** 邮件会话默认允许的工具：只保留文件/搜索/只读类能力 + 我们自己的邮件工具。 */
+export const DEFAULT_MAIL_TOOLS = [
   'bash', 'read', 'write', 'edit', 'glob', 'grep', 'read_image',
-  'web_search', 'web_fetch', 'present', 'todo_write', 'skill', 'mail_attachment',
+  'web_search', 'web_fetch', 'present', 'todo_write', 'skill',
+  'mail_attachment', 'mail_attach',
 ]
 
 /** 依赖的 DSH 服务；任一缺失时插件保持未激活。 */

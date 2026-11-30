@@ -48,6 +48,7 @@
             - todo_write
             - skill
             - mail_attachment
+            - mail_attach
         # 所有邮件会话共用这一个目录，首次运行会自动注册为侧栏项目
         workspaceRoot: '~/dsh-mail-workspace'
         workspaceTitle: '邮件会话'
