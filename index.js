@@ -9,7 +9,7 @@
  */
 import { SessionBridge } from './lib/bridge.js'
 import { MailConnector } from './lib/connector.js'
-import { setLogFile, writeLog } from './lib/log.js'
+import { configureLog, setLogFile, writeLog } from './lib/log.js'
 import { mountSettingsRoutes } from './lib/web.js'
 
 /** 是否启用邮件会话的工具白名单（mailTools.enabled，默认 true）。 */
@@ -52,6 +52,7 @@ export function createMailAdapter(getClient) {
  */
 export function apply(ctx, config) {
   setLogFile(config.debugLog ?? '~/dsh-mail-workspace/_logs/plugin.log')
+  configureLog({ level: config.log?.level ?? 'info', maxFileBytes: Number(config.log?.maxBytes ?? 2 * 1024 * 1024) })
   writeLog('info', `apply()：mailcliConfig=${config.mailcliConfig ?? '~/.mailcli.json'} workspaceRoot=${config.workspaceRoot ?? '~/dsh-mail-workspace'} startupBacklog=${config.startupBacklog ?? 0} pollSeconds=${config.pollSeconds ?? 25}`)
   /** @type {MailClient | undefined} */
   let mailClient
@@ -60,7 +61,7 @@ export function apply(ctx, config) {
     config,
     // 延迟绑定：MailClient 在异步初始化后才有
     mail: createMailAdapter(() => mailClient),
-    onAgentReady: agent => guardAgent(agent),
+    onAgentReady: agent => prepareAgent(agent),
   })
 
   // 邮件会话的工具白名单：模型可以看见/调用全局工具，但 guard 在真正执行前拦截
@@ -94,8 +95,27 @@ export function apply(ctx, config) {
   }
 
   // 恢复/续聊的会话走 agent/created；新建会话在 bridge 里回调
-  ctx.on('agent/created', ({ agent }) => {
+  const preparedSessions = new Set()
+  const promptDisposers = []
+  const extraPrompt = String(config.agent?.systemPromptExtra ?? '').trim()
+  const prepareAgent = agent => {
+    const sessionId = String(agent?.session?.id ?? '')
+    if (!sessionId) return
+    if (extraPrompt && !preparedSessions.has(sessionId) && bridge.isMailSession(sessionId)) {
+      try {
+        const dispose = agent.ctx.systemPrompt.section({ name: 'mail-chat:extra', order: 500, text: extraPrompt })
+        promptDisposers.push(dispose)
+        writeLog('info', `已为邮件会话 ${sessionId} 附加系统提示词`)
+      } catch (error) {
+        writeLog('warn', `系统提示词附加失败（${sessionId}）：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    preparedSessions.add(sessionId)
     guardAgent(agent)
+  }
+
+  ctx.on('agent/created', ({ agent }) => {
+    prepareAgent(agent)
   })
 
   // 邮件审批：prepend 抢在 GUI 转发应答者之前认领；非邮件会话交还 next()
@@ -110,6 +130,13 @@ export function apply(ctx, config) {
     bridge.stop()
     void mailClient?.stop()
     for (const dispose of guardDisposers.splice(0)) {
+      try {
+        dispose()
+      } catch {
+        /* 忽略 */
+      }
+    }
+    for (const dispose of promptDisposers.splice(0)) {
       try {
         dispose()
       } catch {
@@ -161,7 +188,8 @@ export function apply(ctx, config) {
             return mailClient.testConnection()
           },
         },
-        bridge: { status: () => bridge.status() },
+        bridge,
+        connector: mailClient,
       }),
     )
   })

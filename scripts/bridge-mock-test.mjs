@@ -16,6 +16,8 @@ import { SessionBridge } from '../lib/bridge.js'
 import { createMailAdapter, DEFAULT_MAIL_TOOLS, shouldGuardMailTools } from '../index.js'
 import { setLogFile } from '../lib/log.js'
 
+const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms))
+
 const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-mail-chat-test-'))
 const threadStateFile = join(workspaceRoot, '_state', 'threads.json')
 setLogFile(join(workspaceRoot, '_logs', 'plugin.log'))
@@ -81,6 +83,7 @@ function createHarness(stateFile, options = {}) {
       allowlist: ['owner@example.com'],
       model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
       replyTagPrefix: 'dsh',
+      reply: { minReplyIntervalSeconds: 0 },
       threadStateFile: stateFile,
       maxAttachmentMB: 10,
       ...(options.config ?? {}),
@@ -474,6 +477,68 @@ assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
   )
   assert.equal(off, 'unavailable')
   assert.equal(delegatedOff, true, '开关关闭时应委托给 GUI 应答者')
+}
+
+// 15. 新设置项：黑名单 / 主题前缀 / 引用原文 / footer 关闭 / 错误邮件开关 / 最近记录 / 线程管理 / 统计
+{
+  const settingsHarness = createHarness(join(workspaceRoot, '_state', 'settings.json'), {
+    config: {
+      allowlist: ['*'],
+      blocklist: ['blocked@example.com'],
+      subjectPrefixes: ['[DSH]'],
+      reply: { minReplyIntervalSeconds: 0, footerMode: 'none', quoteOriginal: true, emptyAnswerText: '（空回答）' },
+      errorMail: { enabled: false },
+    },
+  })
+  await settingsHarness.bridge.init()
+
+  // 黑名单
+  await settingsHarness.bridge.onMail({ uid: 31, from: 'blocked@example.com', subject: '[DSH] 黑名单', text: 'x', messageId: '<s1@x>' })
+  assert.equal(settingsHarness.created.filter(item => item.sessionId).length, 0, '黑名单不应建会话')
+  assert.equal(settingsHarness.bridge.listRecent()[0].outcome, 'blocklisted')
+
+  // 主题前缀不匹配
+  await settingsHarness.bridge.onMail({ uid: 32, from: 'owner@example.com', subject: '普通主题', text: 'x', messageId: '<s2@x>' })
+  assert.equal(settingsHarness.created.filter(item => item.sessionId).length, 0, '前缀不匹配不应建会话')
+  assert.equal(settingsHarness.bridge.listRecent()[0].outcome, 'prefix-skipped')
+
+  // 前缀匹配 → 建会话；引用原文 + footer 关闭
+  await settingsHarness.bridge.onMail({ uid: 33, from: 'owner@example.com', subject: '[DSH] 正式问题', text: '原始问题内容', messageId: '<s3@x>' })
+  const sid = settingsHarness.created[0].sessionId
+  settingsHarness.bridge.onSessionEvent({ id: sid }, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '回答内容' }] } } })
+  settingsHarness.bridge.onSessionEvent({ id: sid }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await sleepMs(50)
+  const reply = settingsHarness.sent.at(-1)
+  assert.ok(reply.text.includes('回答内容'))
+  assert.ok(reply.text.includes('> 原始问题内容'), '应引用原邮件')
+  assert.ok(!reply.text.includes('——\n会话'), 'footerMode=none 时不应有会话页脚')
+
+  // 错误邮件关闭：失败只记统计，不发信（先有一封来信，才有 pending 可结束）
+  await settingsHarness.bridge.onMail({ uid: 34, from: 'owner@example.com', subject: '[DSH] 第二问', text: '第二问', messageId: '<s4@x>', inReplyTo: reply.messageId, references: [reply.messageId] })
+  const sentBefore = settingsHarness.sent.length
+  settingsHarness.bridge.onSessionEvent({ id: sid }, { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { code: 'X', message: 'boom' } } } })
+  await sleepMs(30)
+  assert.equal(settingsHarness.sent.length, sentBefore, 'errorMail 关闭时不应发送错误邮件')
+  assert.ok(settingsHarness.bridge.status().stats.failures >= 1, '应记录失败统计')
+
+  // 最近记录 / 重放
+  const recent = settingsHarness.bridge.listRecent()
+  assert.ok(recent.length >= 3)
+  const createdEntry = recent.find(item => item.outcome === 'created')
+  const replayed = await settingsHarness.bridge.replayRecent(createdEntry.id)
+  assert.equal(replayed.some(item => item.outcome === 'replayed'), true, '重放应产生 replayed 记录')
+
+  // 线程管理：列表 / 解绑
+  const threads = settingsHarness.bridge.listThreads()
+  assert.equal(threads.length, 1)
+  assert.equal(threads[0].sessionId, sid)
+  const afterUnbind = settingsHarness.bridge.unbindThread(sid)
+  assert.equal(afterUnbind.length, 0, '解绑后线程列表应为空')
+  assert.equal(settingsHarness.bridge.isMailSession(sid), false)
+
+  // 统计
+  const stats = settingsHarness.bridge.status().stats
+  assert.ok(stats.mails >= 1 && stats.replies >= 1, '应记录来信与回信统计')
 }
 
 console.log('bridge mock test OK')

@@ -2,27 +2,44 @@
 /**
  * 设置页 Host API 的 mock 测试（不需要启动 DSH / 浏览器）。
  *
- * 覆盖：状态读取、同源头校验、配置保存与字段白名单、连接测试路由。
+ * 覆盖：状态/最近/线程读取、同源头校验、配置保存与字段白名单/夹取、
+ *       立即检查、重置游标、连接测试、重放、线程解绑/归档。
+ *
  * 用法：node scripts/web-routes-mock-test.mjs
  */
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
-import { mountSettingsRoutes } from '../lib/web.js'
+import { mountSettingsRoutes, sanitizeSettings } from '../lib/web.js'
 
 const config = {
   useAllowlist: true,
   allowlist: ['owner@example.com'],
+  blocklist: ['spam@example.com'],
+  subjectPrefixes: ['[DSH]'],
   mailTools: { enabled: true, allow: ['bash', 'read'] },
+  approvalMail: { enabled: true, timeoutSeconds: 300 },
+  outbound: { enabled: true, maxFiles: 5 },
   pollSeconds: 15,
   startupBacklog: 0,
-  model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
-  mailcliConfig: '~/.mailcli.json',
+  useIdle: true,
+  mailbox: 'INBOX',
+  maxBodyChars: 80000,
+  maxReplyChars: 80000,
+  maxAttachmentMB: 10,
+  reply: { footerMode: 'session', footerText: '', quoteOriginal: false, minReplyIntervalSeconds: 10 },
+  model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: '', fallbackToDefault: true },
+  agent: { systemPromptExtra: '' },
+  errorMail: { enabled: true },
+  log: { level: 'info', maxBytes: 2 * 1024 * 1024 },
   workspaceRoot: '~/dsh-mail-workspace',
+  workspaceTitle: '邮件会话',
+  mailcliConfig: '~/.mailcli.json',
   debugLog: '~/dsh-mail-workspace/_logs/plugin.log',
 }
 
 let registered
 const saved = []
+const calls = []
 const ctx = {
   webServer: {
     register(route) {
@@ -44,16 +61,41 @@ const ctx = {
   logger: {},
 }
 
-const dispose = mountSettingsRoutes(ctx, {
-  config,
-  mailClient: {
-    status: () => ({ user: 'owner@example.com', imapHost: 'imap.qq.com', imapConnected: true, lastUid: 42 }),
-    testConnection: async () => ({ messages: 3, maxUid: 44 }),
+const recent = [{ id: 'm1', uid: 1, from: 'owner@example.com', subject: '最近一封', outcome: 'created' }]
+const threads = [{ sessionId: 'session-1', tag: 'abcd1234', subject: '线程一', participant: 'owner@example.com' }]
+
+const connector = {
+  status: () => ({ user: 'owner@example.com', imapHost: 'imap.qq.com', imapConnected: true, lastUid: 42, mailbox: 'INBOX' }),
+  testConnection: async () => ({ messages: 3, maxUid: 44 }),
+  forceCheck: async () => {
+    calls.push('forceCheck')
+    return { lastUid: 45 }
   },
-  bridge: { status: () => ({ threads: 2, pending: 1, workspaceRoot: '~/dsh-mail-workspace' }) },
-})
-assert.equal(typeof dispose, 'function', '挂载应返回卸载函数')
-assert.ok(registered, '应注册 /mail-chat 前缀路由')
+  resetCursor: async () => {
+    calls.push('resetCursor')
+  },
+}
+
+const bridge = {
+  status: () => ({ threads: 2, pending: 1, workspaceRoot: '~/dsh-mail-workspace', stats: { mails: 3, replies: 2 } }),
+  listRecent: () => recent,
+  listThreads: () => threads,
+  replayRecent: async id => {
+    calls.push(`replay:${id}`)
+    return recent
+  },
+  unbindThread: id => {
+    calls.push(`unbind:${id}`)
+    return []
+  },
+  archiveThread: async id => {
+    calls.push(`archive:${id}`)
+    return []
+  },
+}
+
+const dispose = mountSettingsRoutes(ctx, { config, mailClient: connector, bridge })
+assert.equal(typeof dispose, 'function')
 assert.equal(registered.kind, 'prefix')
 assert.equal(registered.path, '/mail-chat')
 
@@ -68,7 +110,7 @@ function makeReq(method, url, body, headers = {}) {
 }
 
 function makeRes() {
-  const res = { status: 0, headers: undefined, body: '' }
+  const res = { status: 0, body: '' }
   res.writeHead = status => {
     res.status = status
   }
@@ -84,65 +126,83 @@ async function call(method, url, body, headers) {
   return { status: res.status, json: res.body ? JSON.parse(res.body) : {} }
 }
 
-// 1. 读取状态
+// 1. 状态
 const state = await call('GET', '/mail-chat/state')
 assert.equal(state.status, 200)
 assert.deepEqual(state.json.settings.allowlist, ['owner@example.com'])
-assert.equal(state.json.settings.mailTools.enabled, true)
+assert.deepEqual(state.json.settings.blocklist, ['spam@example.com'])
+assert.equal(state.json.settings.useIdle, true)
+assert.equal(state.json.settings.reply.footerMode, 'session')
+assert.equal(state.json.settings.model.fallbackToDefault, true)
+assert.equal(state.json.settings.errorMail.enabled, true)
 assert.equal(state.json.runtime.threads, 2)
-assert.equal(state.json.runtime.pending, 1)
-assert.equal(state.json.runtime.imapConnected, true)
 assert.equal(state.json.runtime.lastUid, 42)
-assert.equal(state.json.capabilities.configEditor, true)
-assert.ok(!JSON.stringify(state.json).includes('password'), '状态里不应出现密码字段')
+assert.equal(state.json.runtime.stats.mails, 3)
+assert.equal(state.json.capabilities.forceCheck, true)
+assert.ok(!JSON.stringify(state.json).includes('password'))
 
-// 2. 缺少自定义头 → 403
-const forbidden = await call('GET', '/mail-chat/state', undefined, { 'x-dsh-mail-chat': '0' })
-assert.equal(forbidden.status, 403)
+// 2. 越权
+assert.equal((await call('GET', '/mail-chat/state', undefined, { 'x-dsh-mail-chat': '0' })).status, 403)
 
-// 3. 保存配置：字段白名单 + 数组合并
+// 3. 最近邮件 / 线程
+assert.equal((await call('GET', '/mail-chat/recent')).json.recent[0].id, 'm1')
+assert.equal((await call('GET', '/mail-chat/threads')).json.threads[0].sessionId, 'session-1')
+
+// 4. 保存配置：嵌套字段合并 + 未知字段丢弃 + 越界夹取
 const save = await call('POST', '/mail-chat/config', {
   useAllowlist: false,
-  allowlist: [' x@y.com ', '', 'z@w.com'],
-  mailTools: { enabled: false, allow: ['bash', 'read_image'] },
+  blocklist: [' a@b.com ', ''],
+  subjectPrefixes: ['[DSH]', '[MAIL]'],
+  mailbox: 'INBOX/DSH',
   pollSeconds: 9,
-  startupBacklog: 2,
-  model: { provider: 'p', model: 'm' },
-  approvalMail: { enabled: true, timeoutSeconds: 120 },
+  maxBodyChars: 999999,
+  reply: { footerMode: 'custom', footerText: '— dsh', quoteOriginal: true, minReplyIntervalSeconds: 0 },
+  model: { reasoningEffort: 'high', fallbackToDefault: false },
+  agent: { systemPromptExtra: '回答尽量简洁' },
+  errorMail: { enabled: false },
+  log: { level: 'debug', maxBytes: 4096 },
+  approvalMail: { timeoutSeconds: 9999 },
+  outbound: { maxFiles: 99 },
   evil: 'ignored',
 })
 assert.equal(save.status, 200)
-assert.deepEqual(save.json.saved.sort(), ['allowlist', 'approvalMail', 'mailTools', 'model', 'pollSeconds', 'startupBacklog', 'useAllowlist'].sort())
-assert.equal(saved.at(-1).approvalMail.timeoutSeconds, 120)
+assert.ok(!save.json.saved.includes('evil'))
 const next = saved.at(-1)
 assert.equal(next.useAllowlist, false)
-assert.deepEqual(next.allowlist, ['x@y.com', 'z@w.com'], '数组应去空白并丢弃空行')
-assert.equal(next.mailTools.enabled, false)
-assert.deepEqual(next.mailTools.allow, ['bash', 'read_image'])
+assert.deepEqual(next.blocklist, ['a@b.com'])
+assert.deepEqual(next.subjectPrefixes, ['[DSH]', '[MAIL]'])
+assert.equal(next.mailbox, 'INBOX/DSH')
 assert.equal(next.pollSeconds, 9)
-assert.equal(next.startupBacklog, 2)
-assert.equal(next.model.provider, 'p')
-assert.equal(next.approvalMail.enabled, true)
-assert.equal(next.evil, undefined, '未知字段应被忽略')
+assert.equal(next.maxBodyChars, 500_000, 'maxBodyChars 应被夹到上限')
+assert.equal(next.reply.footerMode, 'custom')
+assert.equal(next.reply.quoteOriginal, true)
+assert.equal(next.reply.minReplyIntervalSeconds, 0)
+assert.equal(next.model.reasoningEffort, 'high')
+assert.equal(next.model.fallbackToDefault, false)
+assert.equal(next.model.provider, 'opencode-go', '未提交的 model 字段应保留')
+assert.equal(next.agent.systemPromptExtra, '回答尽量简洁')
+assert.equal(next.errorMail.enabled, false)
+assert.equal(next.log.level, 'debug')
+assert.equal(next.log.maxBytes, 10_240, 'log.maxBytes 应被夹到下限')
+assert.equal(next.approvalMail.timeoutSeconds, 3600, '审批超时应被夹到上限')
+assert.equal(next.outbound.maxFiles, 20, '附件数应被夹到上限')
 
-// 4. 没有任何可识别字段 → 400
-const empty = await call('POST', '/mail-chat/config', { random: 1 })
-assert.equal(empty.status, 400)
+// 5. sanitizeSettings 单独校验
+assert.deepEqual(sanitizeSettings({ random: 1 }), {})
+assert.equal(sanitizeSettings({ reply: { footerMode: 'nope' } }).reply, undefined)
 
-// 5. 越界 pollSeconds 被夹到合法范围
-const clamp = await call('POST', '/mail-chat/config', { pollSeconds: 9999 })
-assert.equal(clamp.status, 200)
-assert.equal(saved.at(-1).pollSeconds, 300)
+// 6. 操作类路由
+assert.equal((await call('POST', '/mail-chat/check', {})).status, 200)
+assert.equal((await call('POST', '/mail-chat/reset-cursor', {})).status, 200)
+assert.equal((await call('POST', '/mail-chat/test', {})).json.result.maxUid, 44)
+assert.equal((await call('POST', '/mail-chat/replay', { id: 'm1' })).status, 200)
+assert.equal((await call('POST', '/mail-chat/threads', { action: 'unbind', sessionId: 'session-1' })).status, 200)
+assert.equal((await call('POST', '/mail-chat/threads', { action: 'archive', sessionId: 'session-1' })).status, 200)
+assert.equal((await call('POST', '/mail-chat/threads', { action: 'nope', sessionId: 'x' })).status, 400)
+assert.deepEqual(calls, ['forceCheck', 'resetCursor', 'replay:m1', 'unbind:session-1', 'archive:session-1'])
 
-// 6. 连接测试
-const test = await call('POST', '/mail-chat/test', {})
-assert.equal(test.status, 200)
-assert.equal(test.json.result.messages, 3)
-assert.equal(test.json.result.maxUid, 44)
-
-// 7. 未知路由 → 404
-const missing = await call('GET', '/mail-chat/nope')
-assert.equal(missing.status, 404)
+// 7. 未知路由
+assert.equal((await call('GET', '/mail-chat/nope')).status, 404)
 
 console.log('web routes mock test OK')
-console.log('  state / save / clamp / test / 404 / 403 全部通过')
+console.log('  state / save / clamp / recent / threads / actions / 403 / 404 全部通过')

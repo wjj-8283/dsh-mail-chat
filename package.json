@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-mail-chat",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "把邮件变成 DSH 会话通道的 Host bundle：邮件进来自动建会话，回合结束自动回信。",
   "type": "module",

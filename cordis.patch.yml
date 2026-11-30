@@ -6,34 +6,69 @@
         # provider:
         #   id: imap-smtp
         #   # module: '/abs/path/to/provider/index.js'   # 外部 Provider
-        #   config: { mailcliConfig: '~/.mailcli.json', startupBacklog: 0, useIdle: true }
+        #   config: { mailcliConfig: '~/.mailcli.json', startupBacklog: 0, useIdle: true, mailbox: INBOX }
         # 邮箱凭据直接复用 mailcli 配置（0600），不在这里写任何密码
         mailcliConfig: '~/.mailcli.json'
         pollSeconds: 5
         # 首次启动时补处理最近 N 封历史邮件；游标已持久化，重启不会再补处理（保持 0 即可）
         startupBacklog: 0
-        # 文件日志，便于排查（Host 的 console 看不到）
+        # 实时收信：imapflow 空闲时自动 IDLE；轮询作为兜底
+        useIdle: true
+        # 收件箱文件夹（可换成专用子文件夹）
+        mailbox: INBOX
+        # 文件日志、状态与线程映射的位置
         debugLog: '~/dsh-mail-workspace/_logs/plugin.log'
-        # 持久化游标/已处理 Message-ID，避免重启后重复回信
         stateFile: '~/dsh-mail-workspace/_state/mail-state.json'
-        # 线程映射持久化：重启后回复邮件仍能路由回原会话
         threadStateFile: '~/dsh-mail-workspace/_state/threads.json'
-        # 附件下载上限（MB）
+        # 所有邮件会话共用这一个目录，首次运行会自动注册为侧栏项目
+        workspaceRoot: '~/dsh-mail-workspace'
+        workspaceTitle: '邮件会话'
+        # 发件人白名单开关：false = 接受所有发件人（仅建议专用邮箱测试用）
+        useAllowlist: true
+        allowlist: ['you@example.com']
+        # 黑名单：即使命中白名单也忽略
+        blocklist: []
+        # 新线程主题前缀（空 = 白名单即触发；非空 = 还需主题匹配）
+        subjectPrefixes: []
+        # 来信正文字符上限
+        maxBodyChars: 80000
+        # 附件下载/出站上限
         maxAttachmentMB: 10
         # 出站附件：agent 可以用 mail_attach 把工作区文件附在下一封回信里
         outbound:
           enabled: true
           maxFiles: 5
+        # 回信行为
+        maxReplyChars: 80000
+        reply:
+          minReplyIntervalSeconds: 10
+          footerMode: session        # session | custom | none
+          footerText: ''
+          quoteOriginal: false
+          emptyAnswerText: '（本轮没有产生文本回答）'
+        # 模型：固定模型；不可用时按 fallbackToDefault 决定回退还是报错
+        model:
+          provider: 'opencode-go'
+          model: 'deepseek-v4.1-flash'
+          reasoningEffort: ''
+          fallbackToDefault: true
+        # 只对邮件会话生效的附加系统提示词
+        agent:
+          systemPromptExtra: ''
         # 邮件审批：工具需要审批时回信请求 YES/NO <token>；非邮件会话仍走 GUI
         approvalMail:
           enabled: true
           timeoutSeconds: 300
-        # 实时收信：imapflow 空闲时自动 IDLE，有信立刻触发；轮询作为兜底
-        useIdle: true
+        # 失败通知与日志
+        errorMail:
+          enabled: true
+        log:
+          level: info
+          maxBytes: 2097152
+        replyTagPrefix: 'dsh'
         # 工具白名单开关：false = 邮件会话可使用全部工具（不推荐，提示注入风险变高）
         mailTools:
           enabled: true
-          # 开关开启时允许的工具（执行前 guard 拦截，其余一律拒绝）
           allow:
             - bash
             - read
@@ -49,14 +84,3 @@
             - skill
             - mail_attachment
             - mail_attach
-        # 所有邮件会话共用这一个目录，首次运行会自动注册为侧栏项目
-        workspaceRoot: '~/dsh-mail-workspace'
-        workspaceTitle: '邮件会话'
-        # 发件人白名单开关：false = 接受所有发件人（仅建议专用邮箱测试用）
-        useAllowlist: true
-        # 白名单：开关开启时只接受这些地址发来的邮件
-        allowlist: ['you@example.com']
-        model:
-          provider: 'opencode-go'
-          model: 'deepseek-v4.1-flash'
-        replyTagPrefix: 'dsh'

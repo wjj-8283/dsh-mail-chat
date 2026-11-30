@@ -84,8 +84,10 @@ export default class ImapSmtpProvider {
       mailcliConfig: config.mailcliConfig ?? '~/.mailcli.json',
       startupBacklog: Math.max(0, Number(config.startupBacklog ?? 0)),
       useIdle: config.useIdle !== false,
+      mailbox: typeof config.mailbox === 'string' && config.mailbox ? config.mailbox : 'INBOX',
     }
     this.mail = await loadMailcliConfig(this.options.mailcliConfig)
+    this.mailbox = this.options.mailbox
     await this.ensureImap()
     this.log('info', `Provider 初始化：${this.mail.user} @ ${this.mail.imap.host}（IDLE=${this.options.useIdle ? 'on' : 'off'}）`)
   }
@@ -138,7 +140,7 @@ export default class ImapSmtpProvider {
     this.polling = true
     try {
       const client = await this.ensureImap()
-      const lock = await client.getMailboxLock(this.mail.imap.mailbox)
+      const lock = await client.getMailboxLock(this.mailbox)
       try {
         const uidValidity = Number(client.mailbox?.uidValidity ?? 0)
         const raw = await client.search({ all: true }, { uid: true })
@@ -215,7 +217,7 @@ export default class ImapSmtpProvider {
     const cached = this.contentCache.get(String(envelope.ref))
     if (cached) return cached
     const client = await this.ensureImap()
-    const lock = await client.getMailboxLock(this.mail.imap.mailbox)
+    const lock = await client.getMailboxLock(this.mailbox)
     try {
       const fetch = await client.fetchOne(String(envelope.ref), { source: true }, { uid: true })
       if (!fetch?.source) throw new Error(`邮件 uid=${envelope.ref} 已不在邮箱里`)
@@ -235,7 +237,7 @@ export default class ImapSmtpProvider {
   /** 按需取附件字节。 */
   async fetchAttachment(envelope, attachmentId) {
     const client = await this.ensureImap()
-    const lock = await client.getMailboxLock(this.mail.imap.mailbox)
+    const lock = await client.getMailboxLock(this.mailbox)
     try {
       const fetch = await client.fetchOne(String(envelope.ref), { source: true }, { uid: true })
       if (!fetch?.source) throw new Error(`邮件 uid=${envelope.ref} 已不在邮箱里，无法取附件`)
@@ -286,12 +288,13 @@ export default class ImapSmtpProvider {
       smtpHost: this.mail?.smtp?.host,
       imapConnected: Boolean(this.imap?.usable),
       useIdle: this.options?.useIdle,
+      mailbox: this.mailbox,
     }
   }
 
   async testConnection() {
     const client = await this.ensureImap()
-    const lock = await client.getMailboxLock(this.mail.imap.mailbox)
+    const lock = await client.getMailboxLock(this.mailbox)
     try {
       const uids = ((await client.search({ all: true }, { uid: true })) ?? []).map(Number).sort((a, b) => a - b)
       return { messages: uids.length, maxUid: uids.length ? uids[uids.length - 1] : 0, imapHost: this.mail.imap.host }
