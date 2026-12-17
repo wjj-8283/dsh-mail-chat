@@ -1,6 +1,6 @@
 - insert:
     - id: dsh-mail-chat
-      name: '@local/dsh-mail-chat'
+      name: '@wjj-8283/dsh-mail-chat'
       config:
         # 可选：显式指定 Provider（不写时按下面旧字段组装 imap-smtp）
         # provider:

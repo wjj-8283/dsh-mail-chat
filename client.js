@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-mail-chat',
+  id: '@wjj-8283/dsh-mail-chat',
   factory(require) {
     const React = require('react')
     const h = React.createElement

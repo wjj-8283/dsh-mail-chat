@@ -269,7 +269,7 @@ Outlook Graph 保留为**将来的第二个 Provider**，`scripts/graph-smoke.mj
 
 ---
 
-## 5. 与 DSH 的集成点（已在 0.2.2-rc.5 安装包源码核实）
+## 5. 与 DSH 的集成点（0.2.2-rc.5 首次核实；2026-12-17 按 0.3.0-rc.3 复核并适配工具可见性）
 
 | 能力 | API | 说明 |
 | --- | --- | --- |
@@ -285,7 +285,7 @@ Outlook Graph 保留为**将来的第二个 Provider**，`scripts/graph-smoke.mj
 | 会话标题 | `ctx.sessionTitle.rename(session, subject)` | 主题即标题 |
 | 插件状态 | `ctx.storageDomain.open(domain)` | 映射/游标/去重（同 schedule） |
 | 凭据 | `ctx.credentials.modifyRecord()` / `resolve()` | refresh token、密码，不进 yml |
-| 注册工具 | `ctx.tools.register(defineTool({...}), { when: ({ agent }) => store.isMailSession(agent.session.id) })` | 仅邮件会话可见；`exec.agent` 可取会话 |
+| 注册工具 | `ctx.inject(['tools'], …)` 里 `toolCtx.tools.include(new AgentToolRegistry())` + `registry.set(agent, ['mail_attachment', 'mail_attach'])`（`@deepseek-ai/dsh-tools/pipeline`） | 0.2.3-alpha.2 起 `register(tool, { when })` 的 `when` 已被移除；改为按 Agent 设置可见性。仅在 `agent/created`、`onAgentReady`、线程解绑时同步，插件初始化完成后再扫一遍 `ctx.agents.list()`。`exec.agent` 可取会话 |
 
 **为什么必须进程内**：`agent.followup()` 是「追加消息并唤醒」的唯一稳定入口，`turn/end` 是「这一轮真的结束」的唯一稳定信号——外部进程两者都拿不到。
 
@@ -434,7 +434,7 @@ sequenceDiagram
 ```
 mail_attachment(action: 'list' | 'download', name?: string)
 ```
-- 只对邮件会话可见（`when: ({agent}) => store.isMailSession(agent.session.id)`）。
+- 只对邮件会话可见（`AgentToolRegistry.set(agent, names)` 按 Agent 添加；非邮件会话不添加，线程解绑后移除）。
 - `list`：返回当前线程最近一封来信的附件清单。
 - `download`：用会话映射里的 `ref` 调 Provider `fetchAttachment`，写到 `_attachments/<sid8>/<name>`，返回绝对路径；单文件 ≤10MB，脚本/可执行类型拒收，重名加序号。
 - Provider 侧失败（邮件被清理/权限不足）→ 工具返回明确错误，不崩。
@@ -507,7 +507,7 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 ```yaml
 - insert:
     - id: dsh-mail-chat
-      name: '@local/dsh-mail-chat'
+      name: '@wjj-8283/dsh-mail-chat'
       config:
         provider:
           id: imap-smtp

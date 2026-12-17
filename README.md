@@ -15,7 +15,9 @@
                                             └─▶ 回合结束/报错 ──▶ 回信
 ```
 
-## 状态（v0.4.3）
+## 状态（v0.4.4）
+
+> DSH 版本：面向 **0.3.0-rc.3**（工具可见性使用 `AgentToolRegistry`；`package.json` 的 peerDependencies 声明了 `@deepseek-ai/dsh-tools`）。
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
@@ -38,10 +40,31 @@ mailcli test --all
 
 凭据只存在 `~/.mailcli.json`（0600），插件运行时读取，不写进 yml、不写日志。
 
-### 2. 安装 bundle
+### 2. 安装插件
 
-在 DSH 的 **设置 → 插件 → 添加插件** 里选择本目录，或让 agent 用 `plugin_manager install_bundle` 安装。
-装好后**重启 DSH 桌面端**（本地 link 的代码在启动时加载）。
+npm 包名为 `@wjj-8283/dsh-mail-chat`（[npm 页面](https://www.npmjs.com/package/@wjj-8283/dsh-mail-chat)），下面两种方式任选其一。
+
+#### 方式一：从 npm 用命令行安装
+
+先**完全退出 DSH 桌面端**，再执行：
+
+```bash
+dsh plugin --profile desktop add @wjj-8283/dsh-mail-chat@0.4.4
+```
+
+刚发布的版本在 24 小时内可能被 pnpm 的 `minimumReleaseAge` 跳过，所以首次安装建议像上面这样带上明确版本号；以后升级把 `@0.4.4` 换成新版本即可。
+命令会从 npm registry 下载插件、安装到 `desktop` profile，并自动把它加入 profile 的 bundle 列表。
+装完重新打开 DSH。
+
+#### 方式二：在 DSH GUI 里安装
+
+1. 打开 DSH，在左侧栏点击 **插件**；
+2. 点击 **添加插件**，在包名输入框填写 `@wjj-8283/dsh-mail-chat@0.4.4`（对话框接受 `包名@版本`）；
+3. 按需选择 **安装源**（npm 官方源或中国大陆镜像源），点击 **安装**；
+4. 安装完成后点击 **立即启用**；如果已关闭对话框，也可以在 **已安装插件** 里找到它并打开开关；
+5. 重启 DSH 桌面端，打开 **设置 → 邮件会话** 完成邮箱配置。
+
+本地开发时也可以在 **添加插件** 中填本地目录的绝对路径；发布前的调试安装见下文「本地 profile 真机联调」。
 
 ### 3. 配置
 
@@ -105,6 +128,7 @@ ls ~/.dsh/sessions/--Users-*-dsh-mail-workspace--/      # 邮件会话的持久�
 | [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md) | 新增邮箱/登录方式的 Provider 契约与清单 |
 | `node scripts/markdown-test.mjs` | Markdown → HTML 邮件渲染与安全转义测试 |
 | `node scripts/bridge-mock-test.mjs` | 会话桥全链路 mock 测试（不发真实邮件） |
+| `node scripts/tool-visibility-test.mjs` | 邮件工具仅对邮件会话可见（AgentToolRegistry 迁移回归；假注册表 + 最小 ctx） |
 | `node scripts/connector-mock-test.mjs` | Provider 驱动层测试（轮询/去重/游标持久化/转发） |
 | `node scripts/web-routes-mock-test.mjs` | 设置页 Host API 测试（越权/字段白名单/连接测试） |
 | `scripts/e2e-local-mail.mjs` | 真实协议端到端（GreenMail 内存 IMAP/SMTP）：收发/回信/附件/审批/指令/持久化 |
@@ -114,7 +138,7 @@ ls ~/.dsh/sessions/--Users-*-dsh-mail-workspace--/      # 邮件会话的持久�
 | `node scripts/graph-smoke.mjs` | Outlook/Graph 备用冒烟（暂缓，留档） |
 
 ```bash
-npm test                              # 四套 mock：Markdown / 会话桥 / Provider 驱动 / 设置 API
+npm test                              # 五套 mock：Markdown / 会话桥 / 工具可见性 / Provider 驱动 / 设置 API
 npm run e2e                           # 真实 IMAP+SMTP 端到端（GreenMail，需 Java）
 python3 scripts/mail-smoke.py inbox   # 用 ~/.mailcli.json 的真实连接
 ```
@@ -129,6 +153,7 @@ providers/imap-smtp/        # 第一版 Provider：QQ/163 等标准 IMAP+SMTP
 lib/bridge.js               # 邮件 → 会话桥（路由、注入、回信、错误邮件、工具定义）
 lib/markdown.js             # Markdown → HTML 邮件渲染器（零依赖、转义/协议白名单）
 lib/web.js                  # 设置页 Host API（/mail-chat/*）
+lib/helpers.js              # 与 DSH 运行时无关的白名单默认值 / 邮件适配器
 lib/util.js · lib/log.js    # 工具函数 / 文件日志
 client.js                   # 设置页（Client settings.section）
 cordis.patch.yml            # 插件配置（bundle patch）
@@ -157,7 +182,7 @@ dsh --profile mailtest --from-default-profile web --help
 
 3. **安装插件并改配置**：
    - `~/.dsh/profiles/mailtest/package.json` 的 `dependencies` 加
-     `"@local/dsh-mail-chat": "link:/你的仓库绝对路径"`，`dsh.profile.bundles` 追加 `@local/dsh-mail-chat`；
+     `"@wjj-8283/dsh-mail-chat": "link:/你的仓库绝对路径"`，`dsh.profile.bundles` 追加 `@wjj-8283/dsh-mail-chat`；
    - `~/.dsh/profiles/mailtest/cordis.patch.yml` 用
      [scripts/fixtures/mailtest-profile.patch.yml](scripts/fixtures/mailtest-profile.patch.yml) 作模板（替换绝对路径）；
    - 本地账号配置用 [scripts/fixtures/mailcli-greenmail.example.json](scripts/fixtures/mailcli-greenmail.example.json)，

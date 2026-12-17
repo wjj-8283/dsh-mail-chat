@@ -13,7 +13,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionBridge } from '../lib/bridge.js'
-import { createMailAdapter, DEFAULT_MAIL_TOOLS, shouldGuardMailTools } from '../index.js'
+import { createMailAdapter, DEFAULT_MAIL_TOOLS, shouldGuardMailTools } from '../lib/helpers.js'
 import { setLogFile } from '../lib/log.js'
 
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms))

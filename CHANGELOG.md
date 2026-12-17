@@ -2,6 +2,20 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## [0.4.4] - 2026-12-17 — 适配 DSH 0.3.0-rc.3 工具可见性
+
+### 修复
+
+- **`mail_attachment` / `mail_attach` 在 DSH 0.3 上对所有会话可见**：`0.2.3-alpha.2` 起 `ctx.tools.register(tool, { when })` 移除了 `when` 条件，插件传入的谓词被静默忽略，两个邮件工具成了全局工具。
+  现改用 `@deepseek-ai/dsh-tools/pipeline` 的 `AgentToolRegistry`：`ctx.tools.include(registry)` 挂载注册表，通过 `registry.set(agent, names)` 只给邮件会话的 Agent 添加工具；在 `agent/created`、`onAgentReady`、初始化完成后的 `ctx.agents.list()` 扫描以及线程解绑（`onMailSessionRemoved`）时同步可见性。
+- `package.json` 增加 peerDependency `@deepseek-ai/dsh-tools: ^0.3.0-rc.3`（也是 linked 插件解析 DSH 包所需），插件版本 0.4.3 → 0.4.4。
+
+### 测试与文档
+
+- 把与 DSH 运行时无关的 `DEFAULT_MAIL_TOOLS` / `shouldGuardMailTools` / `createMailAdapter` 移到 `lib/helpers.js`，`index.js` 继续重新导出；`bridge-mock-test` 改为直接引用，纯 Node 的 mock 测试不再需要解析 DSH 包。
+- 新增 `scripts/tool-visibility-test.mjs` 并接入 `npm test`：用假 `AgentToolRegistry` + 最小 ctx 回归验证「启动时已有/之后恢复的邮件会话可见两个邮件工具，非邮件会话不可见」，同时防止再次退回 `ctx.tools.register(tool, { when })`。
+- `ARCHITECTURE.md` 的集成点表与 `mail_attachment` 说明更新为 `AgentToolRegistry` 方案。
+
 ## [0.4.3] - 2026-12-17 — Markdown → HTML 回信
 
 ### 新增

@@ -7,44 +7,18 @@
  *
  * 配置见 cordis.patch.yml；邮箱凭据直接复用 ~/.mailcli.json（0600）。
  */
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { SessionBridge } from './lib/bridge.js'
 import { MailConnector } from './lib/connector.js'
 import { resolveProviderSpec } from './lib/providers.js'
 import { configureLog, setLogFile, writeLog } from './lib/log.js'
 import { mountSettingsRoutes } from './lib/web.js'
+import { DEFAULT_MAIL_TOOLS, createMailAdapter, shouldGuardMailTools } from './lib/helpers.js'
 
-/** 是否启用邮件会话的工具白名单（mailTools.enabled，默认 true）。 */
-export function shouldGuardMailTools(config) {
-  return config?.mailTools?.enabled !== false
-}
-
-/** 邮件会话默认允许的工具：只保留文件/搜索/只读类能力 + 我们自己的邮件工具。 */
-export const DEFAULT_MAIL_TOOLS = [
-  'bash', 'read', 'write', 'edit', 'glob', 'grep', 'read_image',
-  'web_search', 'web_fetch', 'present', 'todo_write', 'skill',
-  'mail_attachment', 'mail_attach',
-]
+export { DEFAULT_MAIL_TOOLS, createMailAdapter, shouldGuardMailTools }
 
 /** 依赖的 DSH 服务；任一缺失时插件保持未激活。 */
 export const inject = ['sessionController', 'sessions', 'workspaceRegistry', 'sessionTitle']
-
-/**
- * 把 MailClient 包装成桥需要的窄接口（send + downloadAttachment）。
- * 独立导出便于单测：两个方法都必须转发到真实客户端，漏一个就会让工具报
- * “当前邮件 Provider 不支持下载附件”。
- * @param {() => any | undefined} getClient 延迟取邮件客户端
- */
-export function createMailAdapter(getClient) {
-  const requireClient = () => {
-    const client = getClient()
-    if (!client) throw new Error('邮件客户端尚未就绪')
-    return client
-  }
-  return {
-    send: options => requireClient().send(options),
-    downloadAttachment: options => requireClient().downloadAttachment(options),
-  }
-}
 
 /**
  * Host plugin 入口。
@@ -63,6 +37,7 @@ export function apply(ctx, config) {
     // 延迟绑定：MailClient 在异步初始化后才有
     mail: createMailAdapter(() => mailClient),
     onAgentReady: agent => prepareAgent(agent),
+    onMailSessionRemoved: sessionId => syncMailToolsForSession(sessionId),
     runtimeStatus: () => (mailClient ? mailClient.status() : {}),
   })
 
@@ -74,6 +49,44 @@ export function apply(ctx, config) {
     : '工具白名单：已关闭（邮件会话可使用全部工具）')
   const guardedSessions = new Set()
   const guardDisposers = []
+
+  // 0.2.3-alpha.2 起 ctx.tools.register 不再接受 { when }：改用按 Agent 过滤的
+  // AgentToolRegistry，只把 mail_attachment / mail_attach 添加到邮件会话的 Agent。
+  let mailToolRegistry
+  let mailToolNames = []
+
+  /** 按会话是否为邮件会话，更新该 Agent 可见的邮件工具（Agent 是 WeakMap 键，可安全重复调用）。 */
+  const syncMailTools = agent => {
+    if (!mailToolRegistry) return
+    const sessionId = String(agent?.session?.id ?? '')
+    if (!sessionId) return
+    try {
+      mailToolRegistry.set(agent, bridge.isMailSession(sessionId) ? mailToolNames : [])
+    } catch (error) {
+      writeLog('warn', `设置邮件会话工具可见性失败（${sessionId}）：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const syncMailToolsForSession = sessionId => {
+    if (!mailToolRegistry) return
+    try {
+      const agent = ctx.get('agents')?.get?.(String(sessionId))
+      if (agent) syncMailTools(agent)
+    } catch (error) {
+      writeLog('warn', `查找邮件会话 Agent 失败（${sessionId}）：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const syncMailToolsForLiveAgents = () => {
+    if (!mailToolRegistry) return
+    let agents = []
+    try {
+      agents = ctx.get('agents')?.list?.() ?? []
+    } catch {
+      agents = []
+    }
+    for (const agent of agents) syncMailTools(agent)
+  }
 
   const guardAgent = agent => {
     if (!guardMailTools) return
@@ -114,6 +127,7 @@ export function apply(ctx, config) {
     }
     preparedSessions.add(sessionId)
     guardAgent(agent)
+    syncMailTools(agent)
   }
 
   ctx.on('agent/created', ({ agent }) => {
@@ -150,23 +164,39 @@ export function apply(ctx, config) {
   // 只对邮件会话暴露 mail_attachment（入站）与 mail_attach（出站附件）
   ctx.inject(['tools'], toolCtx => {
     toolCtx.effect(() => {
+      const registry = new AgentToolRegistry()
       const disposers = []
-      const when = ({ agent }) => Boolean(agent?.session?.id && bridge.isMailSession(agent.session.id))
+      const names = []
       try {
-        disposers.push(toolCtx.tools.register(bridge.toolDefinition(), { when }))
+        disposers.push(registry.register(bridge.toolDefinition()))
+        names.push('mail_attachment')
         writeLog('info', 'mail_attachment 工具已注册')
       } catch (error) {
         writeLog('error', `mail_attachment 工具注册失败：${error instanceof Error ? error.message : String(error)}`)
       }
       if (config.outbound?.enabled !== false) {
         try {
-          disposers.push(toolCtx.tools.register(bridge.attachToolDefinition(), { when }))
+          disposers.push(registry.register(bridge.attachToolDefinition()))
+          names.push('mail_attach')
           writeLog('info', 'mail_attach 工具已注册')
         } catch (error) {
           writeLog('error', `mail_attach 工具注册失败：${error instanceof Error ? error.message : String(error)}`)
         }
       }
+      try {
+        disposers.push(toolCtx.tools.include(registry))
+        mailToolRegistry = registry
+        mailToolNames = names
+        syncMailToolsForLiveAgents()
+        writeLog('info', '邮件工具注册表已挂载（仅邮件会话可见）')
+      } catch (error) {
+        writeLog('error', `邮件工具注册表挂载失败：${error instanceof Error ? error.message : String(error)}`)
+      }
       return () => {
+        if (mailToolRegistry === registry) {
+          mailToolRegistry = undefined
+          mailToolNames = []
+        }
         for (const dispose of disposers) {
           try {
             dispose()
@@ -199,6 +229,7 @@ export function apply(ctx, config) {
   void (async () => {
     try {
       await bridge.init()
+      syncMailToolsForLiveAgents()
       let effectiveConfig = config
       const spec = resolveProviderSpec(config)
       if (spec.config?.authMode === 'credentials') {
