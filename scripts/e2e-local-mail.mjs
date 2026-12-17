@@ -266,14 +266,16 @@ console.log(`GreenMail 就绪（SMTP :3025 / IMAP :3143），工作目录: ${wor
     to: USER_ADDR,
     subject: 'Re: E2E 收信一 [dsh-test01]',
     text: 'provider 回信测试',
+    html: '<!doctype html><html><body><h1>provider html 测试</h1></body></html>',
     inReplyTo: mail1.messageId,
     references: mail1.messageId,
     messageId: '<dsh.e2e.provider.1@local>',
   })
   const reply = await waitForMail(USER_ADDR, USER_PASS, item => item.subject.includes('provider 回信测试') || item.subject.includes('E2E 收信一'))
   assert.ok(reply.text.includes('provider 回信测试'))
+  assert.ok(reply.html.includes('<h1>provider html 测试</h1>'), '发送时应带 html 备选部分')
   assert.ok(reply.inReplyTo, '回信应带 In-Reply-To')
-  console.log('  ✓ SMTP 发信 / 线程头')
+  console.log('  ✓ SMTP 发信 / text+html / 线程头')
   await connector.stop()
 }
 
@@ -380,6 +382,8 @@ function createBridge({ connector, workspaceRoot }) {
   const inbound = await sendMail({ from: USER_ADDR, to: BRIDGE_USER, subject: 'E2E 桥接首次', text: '请帮我处理这件事' })
   const replyOne = await waitForMail(USER_ADDR, USER_PASS, item => item.subject.includes('E2E 桥接首次') && item.subject.includes('[dsh-'))
   assert.ok(replyOne.text.includes('自动回复：'), '回信应包含 agent 输出')
+  assert.ok(replyOne.html.startsWith('<!doctype html>'), '回信应带完整 HTML 文档')
+  assert.ok(replyOne.html.includes('自动回复：'), 'HTML 备选部分应包含回答内容')
   assert.equal(harness.created.filter(item => item.sessionId).length, 1, '应创建一个会话')
   assert.equal(harness.followups.length, 1, '应注入一条用户消息')
   assert.equal(replyOne.inReplyTo, inbound.messageId, '回信 In-Reply-To 应指向来信')

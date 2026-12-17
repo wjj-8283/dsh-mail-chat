@@ -154,6 +154,8 @@ interface InboundContent { text: string; html?: string }
 interface OutboundMessage {
   subject: string
   text: string
+  /** 可选 HTML 备选部分（Markdown 渲染结果，已转义）；Provider 有则发 multipart/alternative */
+  html?: string
   /** 线程回复目标：Provider 用原生 reply 能力（Graph createReply / SMTP In-Reply-To） */
   replyTo?: InboundEnvelope
   references?: string[]
@@ -548,7 +550,7 @@ PendingReply { sessionId, kind: 'answer'|'error'|'notice', inboundRef, inboundTh
 | **M0 冒烟（1 天）** | ① 确认 `~/.mailcli.json` 指向专用 QQ 邮箱且 IMAP/SMTP 已开启（已用冒烟脚本实测通过）② 用 `scripts/mail-smoke.py`（零依赖、不依赖 DSH）验证：登录 → 读信 → 带 `In-Reply-To`/`References` 回信（带附件）→ 发送，并确认邮件客户端里同串 ③ 最小 bundle 打通「收一封 → 建会话 → `turn/end` → 回一封信」④ 验证 `opencode-go/deepseek-v4.1-flash` 可 `model.select` ⑤ 验证本地 link 安装的 bundle 能带 npm 依赖 ⑥ 验证 `create`+`attachSession` 后会话出现在侧栏 | IMAP/SMTP 链路全绿且回信同串；会话在侧栏可见；模型与依赖风险排除 |
 | **M1 MVP（2–3 天）** | Provider 抽象层 + `imap-smtp`（QQ）；白名单触发、线程路由、去重游标、重启恢复、错误邮件（摘要+日志附件）、`mail_attachment`、YAML 全配置 | 来回 3 封不串不重；报错收到带日志附件的信；重启继续可用；附件按需拉到工作区 |
 | **M2 健壮（2 天）** | Provider 契约一致性测试 + mock Provider（不发真实邮件也能跑全链路）；IMAP IDLE（可选）、游标失效重建、PendingReply 补偿、退避、限流、防环、`mail` preset 收紧 | 断网/杀进程/重复投递不丢不重；换 Provider 不改核心；mock 下全链路可回归 |
-| **M3 体验（已实现）** | 邮件 yes/no 审批、出站附件 `mail_attach`、Provider 抽象落地（`providers/imap-smtp` + registry）；HTML 回信、多账号、更多 Provider 暂缓 | 审批闭环、回信可带附件、换邮箱不改核心 |
+| **M3 体验（已实现）** | 邮件 yes/no 审批、出站附件 `mail_attach`、Provider 抽象落地（`providers/imap-smtp` + registry）、Markdown → HTML 回信；多账号、更多 Provider 暂缓 | 审批闭环、回信可带附件、换邮箱不改核心 |
 
 ---
 
@@ -785,7 +787,7 @@ mock 测试覆盖了路由/状态机，但真实 IMAP/SMTP 的协议细节（FET
 
 `scripts/e2e-local-mail.mjs` 依次验证：
 
-1. Provider/Connector：收信字段、游标、附件元数据与按需下载、SMTP 发信与 `In-Reply-To`；
+1. Provider/Connector：收信字段、游标、附件元数据与按需下载、SMTP 发信（text+html）与 `In-Reply-To`；
 2. 会话桥：邮件 → 建会话 → 注入 → 回合结束 → 真实 SMTP 回信；
 3. 回复回信 → 追加同一会话（不新建）；
 4. `/help` 不入会话；`/status`、`/model` 生效；`/new` 新建；`/stop` 触发 cancel；
@@ -798,7 +800,7 @@ mock 测试覆盖了路由/状态机，但真实 IMAP/SMTP 的协议细节（FET
 ### 25.3 运行
 
 ```bash
-npm test        # 三套 mock
+npm test        # 四套 mock（Markdown / 会话桥 / Provider 驱动 / 设置 API）
 npm run e2e     # 真实协议（首次会自动下载 GreenMail jar 到 .cache/，需要 Java）
 ```
 
@@ -812,7 +814,7 @@ E2E 脚本用 mock DSH 服务；真机联调用**另一个真实 DSH host**（we
 
 - profile：`~/.dsh/profiles/mailtest`（`dsh --profile mailtest --from-default-profile web` 创建，独立于 desktop）；
 - 邮件服务：GreenMail（SMTP 3025 / IMAP 3143，账号 `bridge@example.com` / `user@example.com`）；
-- 模型：自定义提供方 `llm-pi-ai` 的 `opencode-go-chat/beam-free`（配置模板见 `scripts/fixtures/mailtest-profile.patch.yml`）；
+- 模型：`llm-pi-ai` 的 `opencode-go/deepseek-v4.1-flash`（`/model` 切换验证用 `opencode-go/deepseek-v4-pro`，配置模板见 `scripts/fixtures/mailtest-profile.patch.yml`）；
 - 插件配置：`mailcliConfig` 指向 `.cache/mailcli-greenmail.json`，工作区与状态隔离到 `~/dsh-mail-test-workspace`。
 
 ### 26.2 实测结果
@@ -838,3 +840,13 @@ E2E 脚本用 mock DSH 服务；真机联调用**另一个真实 DSH host**（we
 - `scripts/fixtures/mailcli-greenmail.example.json`：本地 GreenMail 的 mailcli 配置；
 - `scripts/fixtures/mailtest-profile.patch.yml`：profile patch 模板；
 - README「本地 profile 真机联调」给出完整步骤与清理方式。
+
+
+## 27. Markdown → HTML 回信（v0.4.3）
+
+- **渲染器**：`lib/markdown.js` 零依赖实现，支持标题、加粗/斜体/删除线、行内与围栏代码、有序/无序/嵌套/任务列表、引用、表格（含对齐）、分割线、链接/图片/自动链接；全部使用内联样式，兼容邮件客户端。
+- **安全**：所有原始 HTML 一律转义，不输出脚本/事件属性；链接/图片只接受 `http(s):` / `mailto:`，其它协议降级为纯文本标签。
+- **投递**：`SessionBridge` 在 `reply.renderMarkdown !== false`（默认开）时为所有出站邮件（正常回信、指令回信、审批邮件）生成 `html` 字段，同时保留原始 `text`；Provider 在 `send` 时把 `text`+`html` 作为 multipart/alternative 发送（`OutboundMessage.html` 为可选字段，不认识的 Provider 可忽略）。
+- **开关**：`reply.renderMarkdown: false` 只发纯文本；设置页「回信行为」有对应开关，Host API `/mail-chat/config` 同步支持。
+- **验证**：`scripts/markdown-test.mjs`（语法、安全、外壳）、`scripts/bridge-mock-test.mjs`（默认渲染/关闭/指令回信）、`scripts/web-routes-mock-test.mjs`（配置读写）、`scripts/e2e-local-mail.mjs`（真实 SMTP 收到 `text+html`）。
+- **真机验证（2026-12-17）**：独立 `mailtest` profile（`opencode-go/deepseek-v4.1-flash`）+ GreenMail 真实 IMAP/SMTP，`live-content-check.mjs` 全部通过——回信同时带原始 Markdown 纯文本与完整 HTML（标题/加粗/行内代码/代码块/列表均渲染）；`reply.renderMarkdown=false` 后 `/help` 回信只发纯文本；`live-profile-test.mjs` 流程项（续聊/指令/模型切换/双向附件/设置 API）也全部通过。

@@ -7,7 +7,8 @@
  * 用法：node scripts/live-content-check.mjs
  *       MAIL_DUMP=1 node scripts/live-content-check.mjs   # 同时打印每封回信正文
  *
- * 环境变量与 live-profile-test.mjs 相同（MAIL_WEB_URL / MAIL_SMTP_* / MAIL_IMAP_* / MAIL_*_ADDR / MAIL_USER_PASS）。
+ * 环境变量与 live-profile-test.mjs 相同（MAIL_WEB_URL 可带 ?token= / MAIL_WEB_TOKEN / MAIL_SMTP_* /
+ * MAIL_IMAP_* / MAIL_*_ADDR / MAIL_USER_PASS / MAIL_SWITCH_MODEL）。
  */
 import nodemailer from 'nodemailer'
 import { ImapFlow } from 'imapflow'
@@ -18,16 +19,30 @@ const IMAP = { host: process.env.MAIL_IMAP_HOST ?? '127.0.0.1', port: Number(pro
 const BRIDGE = process.env.MAIL_BRIDGE_ADDR ?? 'bridge@example.com'
 const USER = process.env.MAIL_USER_ADDR ?? 'user@example.com'
 const PASS = process.env.MAIL_USER_PASS ?? 'pass'
-const WEB = process.env.MAIL_WEB_URL ?? 'http://127.0.0.1:18765'
+const WEB_INPUT = new URL(process.env.MAIL_WEB_URL ?? 'http://127.0.0.1:18765')
+const WEB_TOKEN = process.env.MAIL_WEB_TOKEN ?? WEB_INPUT.searchParams.get('token') ?? ''
+WEB_INPUT.search = ''
+WEB_INPUT.hash = ''
+const WEB = WEB_INPUT.toString().replace(/\/$/, '')
+const SWITCH_MODEL = process.env.MAIL_SWITCH_MODEL ?? 'opencode-go/deepseek-v4-pro'
 const DUMP = process.env.MAIL_DUMP === '1'
 const smtp = nodemailer.createTransport(SMTP)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+let sessionCookie = ''
+async function ensureAuth() {
+  if (!WEB_TOKEN || sessionCookie) return
+  const res = await fetch(`${WEB}/?token=${encodeURIComponent(WEB_TOKEN)}`, { redirect: 'manual' })
+  const setCookie = res.headers.get('set-cookie')
+  if (!setCookie) throw new Error(`DSH Web 鉴权失败：HTTP ${res.status}`)
+  sessionCookie = setCookie.split(';')[0]
+}
+
 async function api(path, options = {}) {
-  const response = await fetch(`${WEB}/mail-chat${path}`, {
-    ...options,
-    headers: { 'x-dsh-mail-chat': '1', ...(options.headers ?? {}) },
-  })
+  await ensureAuth()
+  const headers = { 'x-dsh-mail-chat': '1', ...(options.headers ?? {}) }
+  if (sessionCookie) headers.cookie = sessionCookie
+  const response = await fetch(`${WEB}/mail-chat${path}`, { ...options, headers })
   const text = await response.text()
   let body
   try {
@@ -94,6 +109,7 @@ async function readInbox() {
           uid,
           subject: parsed.subject ?? '',
           text: parsed.text ?? '',
+          html: parsed.html ?? '',
           messageId: parsed.messageId,
           inReplyTo: parsed.inReplyTo,
           autoSubmitted: String(parsed.headers.get('auto-submitted') ?? ''),
@@ -199,7 +215,7 @@ await step('内容：/model 后页脚显示真实模型', async () => {
   if (!modelThread) throw new Error('找不到线程锚点')
   const cmd = await send({
     subject: modelThread.subject,
-    text: '/model opencode-go-chat/beam-free',
+    text: `/model ${SWITCH_MODEL}`,
     inReplyTo: modelThread.messageId,
     references: modelThread.messageId,
   })
@@ -212,9 +228,44 @@ await step('内容：/model 后页脚显示真实模型', async () => {
   })
   const reply = await waitReply(row => String(row.inReplyTo ?? '') === String(probe.messageId), '收到新模型回答')
   if (!bodyBeforeFooter(reply.text).includes('OK')) throw new Error('正文没有 OK')
-  if (!reply.text.includes('模型 opencode-go-chat/beam-free')) {
+  if (!reply.text.includes(`模型 ${SWITCH_MODEL}`)) {
     throw new Error(`页脚模型不对：${reply.text.split('\n').slice(-4).join(' | ')}`)
   }
+})
+
+await step('内容：Markdown 渲染为 HTML 回信', async () => {
+  const reply = await ask(
+    '内容校验-Markdown渲染',
+    '请严格用 Markdown 回复，包含：一个一级标题「渲染验证」，一段带 **加粗文字** 和 `行内代码` 的文字，一个两项的无序列表，以及一个用三个反引号包裹的代码块。不要输出 HTML。',
+  )
+  if (!reply.html) throw new Error('回信缺少 HTML 备选部分（只收到纯文本）')
+  if (!/^<!doctype html>/i.test(reply.html)) throw new Error('HTML 不是完整文档')
+  if (!reply.text.includes('**') && !reply.text.includes('#')) {
+    throw new Error(`纯文本部分未保留 Markdown：${JSON.stringify(reply.text.slice(0, 120))}`)
+  }
+  const checks = [
+    ['标题', /<h[1-6][\s>]/.test(reply.html)],
+    ['加粗', /<strong[\s>]/.test(reply.html)],
+    ['行内代码', /<code[\s>]/.test(reply.html)],
+    ['代码块', /<pre[\s>]/.test(reply.html)],
+    ['列表', /<(ul|ol)[\s>]/.test(reply.html)],
+  ]
+  for (const [label, ok] of checks) {
+    if (!ok) throw new Error(`HTML 渲染缺少${label}：${reply.html.slice(0, 500)}`)
+  }
+})
+
+await step('内容：Markdown 渲染开关（关闭后只发纯文本）', async () => {
+  await setConfig({ reply: { renderMarkdown: false } }, { 'reply.renderMarkdown': false })
+  let reply
+  try {
+    const sent = await send({ subject: '内容校验-HTML关闭', text: '/help' })
+    reply = await waitReply(row => String(row.inReplyTo ?? '') === String(sent.messageId), '收到关闭渲染后的 /help 回信')
+  } finally {
+    await setConfig({ reply: { renderMarkdown: true } }, { 'reply.renderMarkdown': true })
+  }
+  if (reply.html) throw new Error('关闭 Markdown 渲染后仍收到 HTML 部分')
+  if (!reply.text.includes('/status')) throw new Error('/help 纯文本缺少 /status')
 })
 
 await step('内容：出站附件字节正确', async () => {

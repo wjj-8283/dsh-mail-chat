@@ -2,6 +2,23 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## [0.4.3] - 2026-12-17 — Markdown → HTML 回信
+
+### 新增
+
+- 插件发送的邮件现在自动按 Markdown 渲染出 HTML 备选部分（同时保留纯文本），标题、列表、代码块、引用、表格、链接等可在邮件客户端直接阅读；
+- 新增 `lib/markdown.js`：零依赖 Markdown → HTML 渲染器，全部使用内联样式；原始 HTML 一律转义，链接/图片仅允许 `http(s):` / `mailto:`；
+- 新配置 `reply.renderMarkdown`（默认 `true`）：关闭后只发纯文本；设置页「回信行为」与 Host API 均支持切换；
+- Provider 契约 `OutboundMessage` 增加可选 `html` 字段；`imap-smtp` 在存在 `html` 时发送 `text`+`html` 的 multipart/alternative（含附件的回信同样适用）。
+
+### 测试与文档
+
+- 新增 `scripts/markdown-test.mjs`（语法/嵌套列表/表格/转义/危险协议/邮件外壳），并接入 `npm test`；
+- `bridge-mock-test` / `web-routes-mock-test` / `e2e-local-mail` 补充 HTML 回信、开关关闭与配置读写断言；
+- `live-profile-test` / `live-content-check` 支持 DSH Web token 鉴权与当前模型（`MAIL_SWITCH_MODEL`），并新增真实 Markdown→HTML 回信、关闭开关校验；
+- 独立 `mailtest` profile + GreenMail 真机实测：内容级 10 项、流程级 7 项全部通过（含组件 `text+html` 实收、Markdown 标签渲染、关闭开关后仅纯文本）；
+- README、`ARCHITECTURE.md`、`PROVIDER_GUIDE.md`、`docs/DETAIL.md`、`cordis.patch.yml`、`scripts/fixtures/mailtest-profile.patch.yml` 同步更新。
+
 ## [0.4.2] - 2026-11-30 — 独立 profile 真机联调
 
 ### 新增

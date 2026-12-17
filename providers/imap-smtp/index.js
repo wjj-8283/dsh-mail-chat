@@ -296,9 +296,10 @@ export default class ImapSmtpProvider {
       content: item.content,
       contentType: item.contentType ?? 'application/octet-stream',
     }))
-    this.log('info', `发送回信给 ${outbound.to}（subject="${outbound.subject}"${attachments.length ? `，附件=${attachments.map(item => item.filename).join(',')}` : ''}）`)
+    const html = typeof outbound.html === 'string' && outbound.html.trim() ? outbound.html : undefined
+    this.log('info', `发送回信给 ${outbound.to}（subject="${outbound.subject}"，${html ? 'text+html' : 'text'}${attachments.length ? `，附件=${attachments.map(item => item.filename).join(',')}` : ''}）`)
     if (!this.smtp) this.smtp = nodemailer.createTransport(this.mail.smtp)
-    const result = await this.smtp.sendMail({
+    const message = {
       from: this.mail.from,
       to: outbound.to,
       subject: outbound.subject,
@@ -308,7 +309,9 @@ export default class ImapSmtpProvider {
       references: outbound.references,
       headers: { 'Auto-Submitted': 'auto-replied' },
       attachments,
-    })
+    }
+    if (html) message.html = html
+    const result = await this.smtp.sendMail(message)
     this.log('info', `回信已发送（messageId=${outbound.messageId ?? '自动'}）`)
     return { ref: result?.messageId }
   }

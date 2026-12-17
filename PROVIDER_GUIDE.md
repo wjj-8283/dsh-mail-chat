@@ -130,6 +130,8 @@ export interface InboundContent { text: string; html?: string }
 export interface OutboundMessage {
   subject: string
   text: string
+  /** 可选的 HTML 备选正文（主程序已按 Markdown 渲染并转义）；有则发 multipart/alternative */
+  html?: string
   /** 线程目标；给了就优先用原生回复（capabilities.nativeReply） */
   replyTo?: InboundEnvelope
   references?: string[]
@@ -174,7 +176,7 @@ export class ProviderError extends Error {
 | `poll(cursor)` | 只返回 **新**消息；重复返回同一封是允许的（主程序按 `dedupeKey` 去重） |
 | `fetchContent` | 只在路由命中后调用；返回清理前的原始文本，引用历史剥离由 Provider 做（各邮箱引用格式不同） |
 | `fetchAttachment` | 只在 `mail_attachment` 工具触发时调用；超限抛 `not-found` 或 `unsupported` |
-| `send` | 必须保证线程正确（原生 reply 或 `In-Reply-To`/`References`）；失败抛 `ProviderError` |
+| `send` | 必须保证线程正确（原生 reply 或 `In-Reply-To`/`References`）；`outbound.html` 存在时把 `text`+`html` 作为 multipart/alternative 发送；失败抛 `ProviderError` |
 | `dispose` | 关闭连接、清理定时器/订阅；响应 `ctx.signal` |
 
 其他硬性约定：

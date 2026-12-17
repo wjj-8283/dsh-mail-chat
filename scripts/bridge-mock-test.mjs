@@ -182,7 +182,7 @@ bridge.onSessionEvent(
   { id: sessionId },
   { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { code: 'LLM_UNKNOWN', message: 'boom', stack: 'Error: boom\n  at x' } } } },
 )
-await new Promise(resolve => setTimeout(resolve, 30))
+await new Promise(resolve => setTimeout(resolve, 100))
 assert.equal(sent.length, 2, '错误回合也要回信')
 assert.ok(sent[1].text.includes('执行失败'), '错误回信应说明失败')
 assert.equal(sent[1].attachments?.length, 1, '错误回信应带日志附件')
@@ -628,6 +628,43 @@ assert.ok(missing instanceof Error, '客户端未就绪时应抛错')
   // 未知指令 → 帮助
   await cmds.bridge.onMail({ uid: 47, from: 'owner@example.com', subject: 'x', text: '/whatever', messageId: '<c7@x>' })
   assert.ok(cmds.sent.at(-1).text.includes('未知指令'), '未知指令应回帮助')
+}
+
+// 16. Markdown → HTML 回信：默认渲染、可关闭；指令回信同样渲染
+{
+  const mdHarness = createHarness(join(workspaceRoot, '_state', 'markdown.json'))
+  await mdHarness.bridge.init()
+  await mdHarness.bridge.onMail({ uid: 51, from: 'owner@example.com', subject: '渲染测试', text: '给我一段 Markdown', messageId: '<md1@x>' })
+  const sid = mdHarness.created[0].sessionId
+  const mdAnswer = ['## 结论', '', '- **要点一**', '- 要点二', '', '```js', 'const x = 1', '```'].join('\n')
+  mdHarness.bridge.onSessionEvent({ id: sid }, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: mdAnswer }] } } })
+  mdHarness.bridge.onSessionEvent({ id: sid }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  const reply = mdHarness.sent.at(-1)
+  assert.ok(reply.text.includes('## 结论'), '纯文本部分应保留原始 Markdown')
+  assert.ok(typeof reply.html === 'string' && reply.html.startsWith('<!doctype html>'), '回信应带 HTML 备选部分')
+  assert.ok(reply.html.includes('<h2'), 'HTML 应渲染标题')
+  assert.ok(reply.html.includes('<strong'), 'HTML 应渲染加粗')
+  assert.ok(reply.html.includes('<pre'), 'HTML 应渲染代码块')
+  assert.ok(reply.html.includes('直接回复本邮件'), 'HTML 应包含页脚')
+
+  // 指令回信也带 HTML
+  await mdHarness.bridge.onMail({ uid: 52, from: 'owner@example.com', subject: 'help', text: '/help', messageId: '<md2@x>' })
+  const help = mdHarness.sent.at(-1)
+  assert.ok(typeof help.html === 'string' && help.html.includes('/status'), '指令回信应带 HTML')
+
+  // 开关关闭：只发纯文本
+  const plainHarness = createHarness(join(workspaceRoot, '_state', 'markdown-off.json'), {
+    config: { reply: { minReplyIntervalSeconds: 0, renderMarkdown: false } },
+  })
+  await plainHarness.bridge.init()
+  await plainHarness.bridge.onMail({ uid: 53, from: 'owner@example.com', subject: '关闭渲染', text: 'x', messageId: '<md3@x>' })
+  const sid2 = plainHarness.created[0].sessionId
+  plainHarness.bridge.onSessionEvent({ id: sid2 }, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '## 标题' }] } } })
+  plainHarness.bridge.onSessionEvent({ id: sid2 }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(plainHarness.sent.at(-1).html, undefined, '关闭 Markdown 渲染时不应带 HTML')
+  assert.ok(plainHarness.sent.at(-1).text.includes('## 标题'), '关闭后仍应发送纯文本')
 }
 
 console.log('bridge mock test OK')

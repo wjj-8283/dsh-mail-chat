@@ -151,6 +151,7 @@ assert.deepEqual(state.json.settings.allowlist, ['owner@example.com'])
 assert.deepEqual(state.json.settings.blocklist, ['spam@example.com'])
 assert.equal(state.json.settings.useIdle, true)
 assert.equal(state.json.settings.reply.footerMode, 'session')
+assert.equal(state.json.settings.reply.renderMarkdown, true, 'Markdown 渲染默认开启')
 assert.equal(state.json.settings.model.fallbackToDefault, true)
 assert.equal(state.json.settings.errorMail.enabled, true)
 assert.equal(state.json.runtime.threads, 2)
@@ -222,7 +223,7 @@ const save = await call('POST', '/mail-chat/config', {
   mailbox: 'INBOX/DSH',
   pollSeconds: 9,
   maxBodyChars: 999999,
-  reply: { footerMode: 'custom', footerText: '— dsh', quoteOriginal: true, minReplyIntervalSeconds: 0 },
+  reply: { footerMode: 'custom', footerText: '— dsh', quoteOriginal: true, renderMarkdown: false, minReplyIntervalSeconds: 0 },
   model: { reasoningEffort: 'high', fallbackToDefault: false },
   agent: { systemPromptExtra: '回答尽量简洁' },
   errorMail: { enabled: false },
@@ -242,6 +243,7 @@ assert.equal(next.pollSeconds, 9)
 assert.equal(next.maxBodyChars, 500_000, 'maxBodyChars 应被夹到上限')
 assert.equal(next.reply.footerMode, 'custom')
 assert.equal(next.reply.quoteOriginal, true)
+assert.equal(next.reply.renderMarkdown, false, '应能关闭 Markdown 渲染')
 assert.equal(next.reply.minReplyIntervalSeconds, 0)
 assert.equal(next.model.reasoningEffort, 'high')
 assert.equal(next.model.fallbackToDefault, false)
@@ -256,6 +258,8 @@ assert.equal(next.outbound.maxFiles, 20, '附件数应被夹到上限')
 // 6. sanitizeSettings 单独校验
 assert.deepEqual(sanitizeSettings({ random: 1 }), {})
 assert.equal(sanitizeSettings({ reply: { footerMode: 'nope' } }).reply, undefined)
+assert.deepEqual(sanitizeSettings({ reply: { renderMarkdown: 'yes' } }), {}, 'renderMarkdown 只接受布尔值')
+assert.equal(sanitizeSettings({ reply: { renderMarkdown: false } }).reply.renderMarkdown, false)
 
 // 7. 操作类路由
 assert.equal((await call('POST', '/mail-chat/check', {})).status, 200)

@@ -4,8 +4,9 @@
  * 验证 DSH host 内的会话、模型、附件、指令、审批与设置 API。
  *
  * 用法：node scripts/live-profile-test.mjs
- * 可用环境变量覆盖：MAIL_WEB_URL / MAIL_SMTP_HOST / MAIL_SMTP_PORT / MAIL_IMAP_HOST /
- *                    MAIL_IMAP_PORT / MAIL_BRIDGE_ADDR / MAIL_USER_ADDR / MAIL_USER_PASS
+ * 可用环境变量覆盖：MAIL_WEB_URL（可带 ?token=）/ MAIL_WEB_TOKEN / MAIL_SMTP_HOST / MAIL_SMTP_PORT /
+ *                    MAIL_IMAP_HOST / MAIL_IMAP_PORT / MAIL_BRIDGE_ADDR / MAIL_USER_ADDR / MAIL_USER_PASS /
+ *                    MAIL_SWITCH_MODEL
  */
 import nodemailer from 'nodemailer'
 import { ImapFlow } from 'imapflow'
@@ -20,16 +21,30 @@ const IMAP = { host: IMAP_HOST, port: IMAP_PORT, secure: false }
 const BRIDGE = process.env.MAIL_BRIDGE_ADDR ?? 'bridge@example.com'
 const USER = process.env.MAIL_USER_ADDR ?? 'user@example.com'
 const PASS = process.env.MAIL_USER_PASS ?? 'pass'
-const WEB = process.env.MAIL_WEB_URL ?? 'http://127.0.0.1:18765'
+const WEB_INPUT = new URL(process.env.MAIL_WEB_URL ?? 'http://127.0.0.1:18765')
+const WEB_TOKEN = process.env.MAIL_WEB_TOKEN ?? WEB_INPUT.searchParams.get('token') ?? ''
+WEB_INPUT.search = ''
+WEB_INPUT.hash = ''
+const WEB = WEB_INPUT.toString().replace(/\/$/, '')
+const SWITCH_MODEL = process.env.MAIL_SWITCH_MODEL ?? 'opencode-go/deepseek-v4-pro'
 const smtp = nodemailer.createTransport(SMTP)
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+let sessionCookie = ''
+async function ensureAuth() {
+  if (!WEB_TOKEN || sessionCookie) return
+  const res = await fetch(`${WEB}/?token=${encodeURIComponent(WEB_TOKEN)}`, { redirect: 'manual' })
+  const setCookie = res.headers.get('set-cookie')
+  if (!setCookie) throw new Error(`DSH Web 鉴权失败：HTTP ${res.status}`)
+  sessionCookie = setCookie.split(';')[0]
+}
+
 async function api(path, options = {}) {
-  const res = await fetch(`${WEB}/mail-chat${path}`, {
-    ...options,
-    headers: { 'x-dsh-mail-chat': '1', ...(options.headers ?? {}) },
-  })
+  await ensureAuth()
+  const headers = { 'x-dsh-mail-chat': '1', ...(options.headers ?? {}) }
+  if (sessionCookie) headers.cookie = sessionCookie
+  const res = await fetch(`${WEB}/mail-chat${path}`, { ...options, headers })
   const text = await res.text()
   let body
   try {
@@ -101,13 +116,19 @@ async function step(name, fn) {
   }
 }
 
-// 1. 回复上一封回信：应追加到同一会话
+// 1. 回复上一封回信：应追加到同一会话（首次运行时先发一封作为线程锚点）
 await step('回复续聊（同一会话）', async () => {
-  const state = await api('/state')
-  const beforeThreads = state.runtime.threads
   const rows = await readInbox()
-  const last = rows.find(row => row.subject.includes('[dsh-') && row.subject.includes('DSH 真机联调'))
-  if (!last) throw new Error('找不到上一轮回信')
+  let last = rows.find(row => row.subject.includes('[dsh-') && row.subject.includes('DSH 真机联调'))
+  if (!last) {
+    const seed = await send({ subject: 'DSH 真机联调', text: '请只回复：联调开始。' })
+    last = await waitReply(
+      row => String(row.inReplyTo ?? '') === String(seed.messageId),
+      '收到首封联调回信',
+      180_000,
+    )
+  }
+  const beforeThreads = (await api('/state')).runtime.threads
   const sent = await send({
     subject: last.subject,
     text: '继续：请只回一句「续聊成功」。',
@@ -135,12 +156,12 @@ await step('邮件指令 /model 切换模型', async () => {
   if (!threadReply) throw new Error('找不到续聊回信作为线程锚点')
   const cmd = await send({
     subject: threadReply.subject,
-    text: '/model opencode-go-chat/beam-free',
+    text: `/model ${SWITCH_MODEL}`,
     inReplyTo: threadReply.messageId,
     references: threadReply.messageId,
   })
   const confirm = await waitReply(row => String(row.inReplyTo ?? '') === String(cmd.messageId), '收到 /model 确认')
-  if (!confirm.text.includes('beam-free')) throw new Error('确认里没有新模型名')
+  if (!confirm.text.includes(SWITCH_MODEL.split('/').pop())) throw new Error('确认里没有新模型名')
   const probe = await send({
     subject: threadReply.subject,
     text: '一句话说明你现在运行在哪个模型上。',
@@ -148,7 +169,7 @@ await step('邮件指令 /model 切换模型', async () => {
     references: confirm.messageId,
   })
   const answer = await waitReply(row => String(row.inReplyTo ?? '') === String(probe.messageId), '收到切换模型后的回答')
-  if (!answer.text.includes('beam-free')) throw new Error(`回答页脚未体现新模型：${answer.text.slice(-200)}`)
+  if (!answer.text.includes(`模型 ${SWITCH_MODEL}`)) throw new Error(`回答页脚未体现新模型：${answer.text.slice(-200)}`)
 })
 
 // 4. 入站附件：agent 用 mail_attachment 读取

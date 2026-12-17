@@ -5,6 +5,7 @@
 - 白名单发件人的邮件到达 → 自动新建一个 DSH 会话，正文作为用户消息投递进去；
 - 在邮件客户端里**回复那封回信** → 追加到同一个会话（靠 `In-Reply-To` / `References` + 主题里的 `[dsh-xxxxxxxx]` 标记路由）；
 - 每个回合结束 → 把最终回答自动回信给你；回合报错 → 回「摘要正文 + 完整日志附件」；
+- 回信按 Markdown 渲染成 HTML 备选部分（同时保留纯文本），标题/列表/代码块/表格在邮件客户端里可直接阅读；
 - 会话同时出现在 DSH 桌面端侧栏的「邮件会话」项目里，可以随时打开手动接管；
 - 邮件里的附件不自动下载，agent 需要时调用 `mail_attachment` 工具按需拉进工作区。
 
@@ -14,14 +15,14 @@
                                             └─▶ 回合结束/报错 ──▶ 回信
 ```
 
-## 状态（v0.4.2）
+## 状态（v0.4.3）
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | 真实邮箱 → 建会话 → 回合回信（含登录、模型固定、侧栏可见） | ✅ 已验收 |
 | M1 | 线程/游标持久化、白名单、错误邮件、`mail_attachment` 附件工具 | ✅ 已验收 |
 | M2 | 失败重试、崩溃补偿、工具白名单、IMAP IDLE + 5s 轮询兜底 | ✅ 已验收 |
-| M3 | 出站附件、Provider 抽象、邮件审批 | ✅ 已实现（HTML 回信 / 多账号暂未做） |
+| M3 | 出站附件、Provider 抽象、邮件审批 | ✅ 已实现（多账号暂未做） |
 
 ## 快速开始
 
@@ -54,6 +55,7 @@ mailcli test --all
 | `allowlist` | 白名单开启时允许的地址；`['*']` 表示全部放行 |
 | `workspaceRoot` / `workspaceTitle` | 邮件会话的工作目录与侧栏项目名 |
 | `model` | 固定模型（不可用时回退默认） |
+| `reply.renderMarkdown` | 回信按 Markdown 渲染 HTML 备选部分，默认 `true`；`false` 只发纯文本 |
 | `stateFile` / `threadStateFile` | 游标与线程映射的持久化位置 |
 | `debugLog` | 文件日志位置 |
 | `maxAttachmentMB` | 入站/出站附件单文件上限 |
@@ -74,7 +76,7 @@ mailcli test --all
 - **默认工作区**：选择已有工作区或手填目录/侧栏项目名，决定之后新建邮件会话的 cwd；
 - **邮箱账号 / Provider**：复用 mailcli 配置或自定义 IMAP/SMTP（主机/端口/SSL/发件人/收件箱/授权码），授权码存 DSH 凭据；
 - **工具与附件**：工具白名单开关/列表、邮件审批开关/超时、出站附件开关/数量上限、附件大小上限；
-- **回信行为**：回信字符上限、最小回信间隔、页脚（会话信息/自定义模板/隐藏）、是否引用原文、空回答兜底；
+- **回信行为**：回信字符上限、最小回信间隔、页脚（会话信息/自定义模板/隐藏）、是否引用原文、Markdown 渲染（HTML 回信）开关、空回答兜底；
 - **模型与提示词**：provider/model、reasoning effort、模型回退开关、只对邮件会话生效的附加系统提示词；
 - **失败通知与日志**：错误邮件开关、日志级别、日志轮转大小；
 - **运行状态**：邮箱、Provider、IMAP 连接、文件夹、已处理 uid、会话映射、待回信数、今日统计；
@@ -101,6 +103,7 @@ ls ~/.dsh/sessions/--Users-*-dsh-mail-workspace--/      # 邮件会话的持久�
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 架构设计、DSH 集成点、决策记录、里程碑 |
 | [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md) | 新增邮箱/登录方式的 Provider 契约与清单 |
+| `node scripts/markdown-test.mjs` | Markdown → HTML 邮件渲染与安全转义测试 |
 | `node scripts/bridge-mock-test.mjs` | 会话桥全链路 mock 测试（不发真实邮件） |
 | `node scripts/connector-mock-test.mjs` | Provider 驱动层测试（轮询/去重/游标持久化/转发） |
 | `node scripts/web-routes-mock-test.mjs` | 设置页 Host API 测试（越权/字段白名单/连接测试） |
@@ -111,7 +114,7 @@ ls ~/.dsh/sessions/--Users-*-dsh-mail-workspace--/      # 邮件会话的持久�
 | `node scripts/graph-smoke.mjs` | Outlook/Graph 备用冒烟（暂缓，留档） |
 
 ```bash
-npm test                              # 三套 mock：会话桥 / Provider 驱动 / 设置 API
+npm test                              # 四套 mock：Markdown / 会话桥 / Provider 驱动 / 设置 API
 npm run e2e                           # 真实 IMAP+SMTP 端到端（GreenMail，需 Java）
 python3 scripts/mail-smoke.py inbox   # 用 ~/.mailcli.json 的真实连接
 ```
@@ -124,6 +127,7 @@ lib/connector.js            # Provider 驱动层：轮询调度、游标/去重�
 lib/providers.js            # Provider 注册表（内置 + 外部 module 加载）
 providers/imap-smtp/        # 第一版 Provider：QQ/163 等标准 IMAP+SMTP
 lib/bridge.js               # 邮件 → 会话桥（路由、注入、回信、错误邮件、工具定义）
+lib/markdown.js             # Markdown → HTML 邮件渲染器（零依赖、转义/协议白名单）
 lib/web.js                  # 设置页 Host API（/mail-chat/*）
 lib/util.js · lib/log.js    # 工具函数 / 文件日志
 client.js                   # 设置页（Client settings.section）
@@ -164,17 +168,20 @@ dsh --profile mailtest --from-default-profile web --help
 
 ```bash
 dsh --profile mailtest --no-open --port 18765
+# 启动日志会打印 http://127.0.0.1:18765/?token=...；当前 DSH Web 需要该 token 才能调用设置 API：
+export MAIL_WEB_URL='http://127.0.0.1:18765/?token=...'
 node scripts/live-profile-test.mjs        # 流程级：续聊/指令/模型切换/双向附件/设置 API
-node scripts/live-content-check.mjs       # 内容级：正文/线程头/页脚/引用/附件字节/截断/status
+node scripts/live-content-check.mjs       # 内容级：正文/线程头/页脚/引用/附件字节/截断/Markdown HTML/status
 MAIL_DUMP=1 node scripts/live-content-check.mjs   # 同时打印每封回信正文
 ```
+
+模型切换默认使用 `opencode-go/deepseek-v4-pro`（当前 profile 默认 `opencode-go/deepseek-v4.1-flash`），可用 `MAIL_SWITCH_MODEL=provider/model` 覆盖；也可用 `MAIL_WEB_TOKEN` 代替 URL 里的 token。
 
 5. **清理**：停掉 `dsh` 进程与 GreenMail；不再需要 profile 时可 `rm -rf ~/.dsh/profiles/mailtest`。
    联调只写 `~/dsh-mail-test-workspace`，不影响真实邮箱与桌面端状态。
 
 ## 后续计划
 
-- **HTML 回信**：正文生成 text+html 双部分。
 - **多账号**：配置升级为 `accounts` 数组，线程与状态按账号分区。
 - **桌面系统通知**：回合完成/失败时发系统通知（当前只有邮件与日志）。
 - **SPF/DKIM 校验**：白名单之外的域名级校验。

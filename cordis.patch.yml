@@ -53,6 +53,7 @@
           footerMode: session        # session | custom | none
           footerText: ''
           quoteOriginal: false
+          renderMarkdown: true       # 回信正文渲染 Markdown → HTML 备选部分（纯文本保留）
           emptyAnswerText: '（本轮没有产生文本回答）'
         # 模型：固定模型；不可用时按 fallbackToDefault 决定回退还是报错
         model:

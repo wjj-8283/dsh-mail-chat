@@ -1,24 +1,20 @@
 # 放到 ~/.dsh/profiles/mailtest/cordis.patch.yml
 # 使用前把 /Users/<you>/repos/dsh/dsh-mail-chat 换成你的仓库绝对路径。
-# 1) 覆盖已有 llm-pi-ai 入口：只注册 opencode-go-chat 免费模型（模型/密钥与桌面端一致）
+# 1) 覆盖已有 llm-pi-ai 入口：注册 opencode-go 模型（模型/密钥与桌面端一致）
 - id: llm-pi-ai
   config:
     providers:
-      opencode-go-chat:
-        displayName: OpenCode Go · Chat
+      opencode-go:
+        displayName: OpenCode Go
         apiKeyEnv: OPENCODE_GO_API_KEY
-        api: openai-completions
-        baseURL: https://opencode.ai/inference/go/v1
-        headers:
-          x-opencode-session: 9f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d
         models:
-          - id: hy4-flash-free
-            name: Hy4 flash Free
+          - id: deepseek-v4.1-flash
+            name: DeepSeek V4.1 Flash
             contextWindow: 1048576
-            maxTokens: 65536
-            input: [text, image]
-          - id: beam-free
-            name: Beam Free
+            maxTokens: 131072
+            input: [text]
+          - id: deepseek-v4-pro
+            name: DeepSeek V4 Pro
             contextWindow: 1048576
             maxTokens: 131072
             input: [text]
@@ -42,16 +38,17 @@
     maxBodyChars: 20000
     maxAttachmentMB: 10
     outbound: { enabled: true, maxFiles: 5 }
-    maxReplyChars: 2000
+    maxReplyChars: 4000
     reply:
       minReplyIntervalSeconds: 0
       footerMode: session
       footerText: ''
       quoteOriginal: false
+      renderMarkdown: true
       emptyAnswerText: '（本轮没有产生文本回答）'
     model:
-      provider: opencode-go-chat
-      model: beam-free
+      provider: opencode-go
+      model: deepseek-v4.1-flash
       reasoningEffort: ''
       fallbackToDefault: true
     agent:
