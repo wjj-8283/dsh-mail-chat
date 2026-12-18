@@ -2,6 +2,18 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## [0.4.5] - 2026-12-18 — 显式接入 DSH 宿主路由准入
+
+### 修复
+
+- 设置页 Host 路由（`/mail-chat/*`）在 `webServer.register` 显式声明 `auth: 'required'`，由 DSH Connection 统一做来源与登录认证，未认证请求在进入 handler 前被拒绝；原有的回环地址 + `x-dsh-mail-chat` 自定义头检查保留为第二层保护。
+- `package.json` 增加 `engines.dsh: ">=0.3.0-rc.3"`，与已有的 `AgentToolRegistry` 依赖一致，不支持路由准入的旧版 DSH 会在兼容性检查时被拒绝。
+
+### 测试与文档
+
+- `web-routes-mock-test` 增加对路由 `auth === 'required'` 与 `engines.dsh` 的断言；
+- README 与 ARCHITECTURE 更新安全边界说明。
+
 ## [0.4.4] - 2026-12-17 — 适配 DSH 0.3.0-rc.3 工具可见性
 
 ### 修复

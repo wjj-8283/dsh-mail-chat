@@ -644,7 +644,8 @@ settings.section 「邮件会话」  ──fetch──▶  GET  /mail-chat/state
 
 ### 18.2 安全边界
 
-- 路由只接受来自**本机回环地址**且带 `x-dsh-mail-chat: 1` 头的请求；
+- 路由显式声明 `auth: 'required'` 接入 DSH 宿主路由准入：由 Connection 验证来源与登录凭据，未认证请求在进入 handler 前被拒绝；`engines.dsh: >=0.3.0-rc.3` 排除不支持路由准入的旧宿主；
+- handler 仍额外只接受来自**本机回环地址**且带 `x-dsh-mail-chat: 1` 头的请求；
 - 写入接口只接受白名单字段（`useAllowlist` / `allowlist` / `mailTools` / `pollSeconds` / `startupBacklog` / `model`），未知字段直接丢弃；
 - 读取接口不回传任何凭据（邮箱授权码只在 `~/.mailcli.json`，插件从不经网络暴露）；
 - 写配置走 `ctx.configEditor.edit()`，与手动改 `cordis.patch.yml` 等价，可回滚（profile patch 层）。

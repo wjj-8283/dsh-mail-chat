@@ -8,8 +8,12 @@
  * 用法：node scripts/web-routes-mock-test.mjs
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { mountSettingsRoutes, sanitizeSettings } from '../lib/web.js'
+
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+assert.equal(manifest.engines?.dsh, '>=0.3.0-rc.3')
 
 const config = {
   useAllowlist: true,
@@ -116,6 +120,7 @@ const dispose = mountSettingsRoutes(ctx, { config, mailClient: connector, bridge
 assert.equal(typeof dispose, 'function')
 assert.equal(registered.kind, 'prefix')
 assert.equal(registered.path, '/mail-chat')
+assert.equal(registered.auth, 'required')
 
 function makeReq(method, url, body, headers = {}) {
   const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]

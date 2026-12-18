@@ -108,7 +108,7 @@ dsh plugin --profile desktop add @wjj-8283/dsh-mail-chat@0.4.4
 - 「测试邮箱连接」「立即检查新邮件」「刷新最近/线程/日志」。
 
 保存会写入当前 profile 的 patch 层（等价于手动编辑 `cordis.patch.yml`），随后插件自动重载配置。
-Host 侧 API 只监听 127.0.0.1 并要求自定义请求头，浏览器里的其它页面无法调用。
+Host 侧 API 显式声明 `auth: 'required'`，接入 DSH 宿主路由准入（要求已登录的 Peer；插件声明 `engines.dsh >=0.3.0-rc.3`），并额外只接受来自 127.0.0.1、带 `x-dsh-mail-chat: 1` 请求头的请求；浏览器里的其它页面无法调用。
 
 ## 排查
 
